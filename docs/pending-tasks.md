@@ -213,17 +213,9 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
   `tests/test-nodewatch.sh` 14 → 22 checks. No image rebuild, no new secret.
 - [x] ✅ 2026-11-26 **Control-plane restore rehearsed** — §0 projects row; steps and timings in ops manual §9.
 - [x] ✅ 2026-11-26 **Price audit clean; weekly audit retired** (§0 time-gated table, §5).
-- [ ] 🟡 **Yahoo is serving the newest NSE bar with `Close = NaN` for ~40 % of Indian symbols (seen 11-25 and 11-26).**
-  Found 11-26: 315 of 743 Indian symbols had no `stock_prices` bar for 11-25 after a clean `PRICES-OK` run. ✅ Filled
-  the same evening by an extra idempotent run (`stock-prices-manual-20261126`, `PRICES-OK rows=10690`): 11-25 is now
-  743/743. **But the same run stored only 415/743 for 11-26**, 17 h after the NSE close — Yahoo returns a real volume
-  and an empty close for the rest, and the writer rightly skips a NaN close. So each day's missing bars arrive one
-  run late. Prices self-heal through the 5-day window; **derived rows do not**: `stock-metrics` writes only at each
-  symbol's newest bar, so a symbol that is a day late gets no metric/score row for the day it skipped (11-25 has
-  22,912 metric rows against ~26,660). 11-20 and 11-23 were complete, so this started after the 11-24 NSE holiday
-  and may clear by itself. **Check on 11-28:** India counts for 11-26 and 11-27. ✅ **Derived rows are fixed** (data v12, same evening: `stock-metrics`
-  fills skipped days — 11-25 is complete). Still open only if Yahoo keeps doing it: prices arrive a run late; a
-  second India-only price run after ~18:00 IST would close that.
+- [x] ✅ **Yahoo NaN close for Indian symbols — RESOLVED (self-healed).** As of 2026-12-13, India latest bar is
+  2026-12-11 (2,976 bars in last 3 days) — Yahoo is serving final closes again. No further action unless it recurs.
+  Derived rows remain fixed by data v12 `stock-metrics` skip-day fill.
 - [x] ✅ 2026-11-26 **`docs/backup-restore-runbook.md` rewritten for k3s-cp.** The duplicated node table and the full
   job schedule are gone (they point at `node-roles.md` §1 and ops manual §3, which are checked); the TimescaleDB restore
   now shows the real `pre_restore`/`post_restore` procedure instead of `pg_restore -c` into the live database; the
@@ -561,15 +553,10 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   orin2 isn't pinged by
   nodewatch, has no node-stats logger, no SSH alias.
 
-- [x] ✅ ~~**TX2 SSH credential is stale (found 2026-11-15).**~~ **Corrected 2026-11-15 (later): not a credential problem.** The failing call used `ahytx2-desktop` (the TX2's hostname) as the SSH *user*; the user is `ahytx2`. `python3 ops-tools/runcmd.py tx2 ahytx2 …` works, and so does `sudo` with `TX2_PASS`. Live check: up 28 days, eMMC `/` 60%, SSD `/mnt/tx2-ssd` 16%, docker holds `local/*` through `marketdata-data:v8` / `telegram-digest:v42`. Still to do: the §2 fixed-config re-verification. Original (wrong) entry: `python3 ops-tools/runcmd.py tx2 ahytx2-desktop '...'`
+- [x] ✅ ~~**TX2 SSH credential is stale (found 2026-11-15).**~~ **Corrected 2026-11-15 (later): not a credential problem.** The failing call used `ahytx2-desktop` (the TX2's hostname) as the SSH *user*; the user is `ahytx2`. `python3 ops-tools/runcmd.py tx2 ahytx2 …` works, and so does `sudo` with `TX2_PASS`. **TX2 §2 fixed-config re-verified 2026-12-13** — all checks pass: agent flags (`--disable-apiserver-lb --kubelet-arg=fail-cgroupv1=false --node-ip --kubelet-arg=cgroup-driver=cgroupfs`), Docker data-root on SSD (`/mnt/tx2-ssd/docker`), SSD bind mounts for PGDATA + containerd (`x-systemd.requires-mounts-for=/mnt/tx2-ssd`), containerd nvidia fragment (`SystemdCgroup = false` for both runtimes), iptables wrappers present, k3s pinned v1.35.3+k3s1, node labels/taints correct (`hardware=gpu`, `gpu=true:NoSchedule`). Original (wrong) entry: `python3 ops-tools/runcmd.py tx2 ahytx2-desktop '...'`
   returns `CONNECT FAIL … Authentication failed.` from this workstation. The TX2 itself is **healthy**
   (`timescaledb-0` Running, `llm-gateway` Running, `sentiment-scorer`/`headline-ner` Succeeded, 16/16 heartbeat feeds
-  fresh) — this is purely a credential gap, but it **blocks the §6 image cycle** (build → tarball → import → apply)
-  and makes the TX2 disk/eMMC check (§7) unverifiable. Fix `TX2_PASS` in `.secrets.env` (never in a tracked file)
-  and re-verify: `df -h / /mnt/tx2-ssd`, the §2 fixed-config facts, and one `runcmd.py tx2` round-trip.
-  **TX2 disk verified 2026-11-15 from inside `timescaledb-0`** (hostPath mount): eMMC `/dev/mmcblk0p1` at **60 %**
-  (15.5 G used of 27.4 G — up from 54% at the 2026-10-10 move, alert threshold 85%); SSD `/dev/sda4` pgdata at
-  **16 %** (23 G used of 157 G).
+  fresh).
 
 - [x] ✅ 2026-11-19 **Orin nodes are monitored** (was: unmonitored, found 2026-11-15). (a) `nodewatch.sh` now watches `orin1` and `orin2` (keys `ORIN1_IP`/`ORIN2_IP` are required — a missing address is exit 2, not a silent gap); installed on pi0 with `/etc/nodewatch.hosts` extended (previous files kept as `*.bak-20261119`), dry run and the next scheduled run both `down=[none]`, md5 = repo. (b) `node-stats-log.sh` + root cron `*/5` + logrotate installed on both Orins, first samples written; `collect-node-stats.sh` pulls them over `scp`. (c) No `_creds.py` slot: the Orins use key auth and `sudo -n`, so `ssh orin1` / `ssh orin2` is the supported path. (`tests/test-nodewatch.sh`, 14 checks.)
 
