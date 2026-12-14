@@ -1,10 +1,10 @@
 # Market Data Pipeline — System Architecture
 
-> **Status:** live in production on the home k3s cluster. Updated 2026-11-24 (control plane on k3s-cp/N100,
-> pi2 now a worker, both Orins GPU-only for voice/robotics). Reconciled with `manifests/` 2026-11-24
+> **Status:** live in production on the home k3s cluster. Updated 2026-12-14 (control plane on k3s-cp/N100,
+> pi2 now a worker, both Orins GPU-only for voice/robotics). Reconciled with `manifests/` 2026-12-14
 > (36 CronJobs since 2026-10-26; `ops-tools/workloads.py --check` keeps the tables honest). **Live state re-verified
-> 2026-11-24: all 7 k3s nodes Ready (1 control plane minipc + 6 workers pi1/pi2/pi3/tx2/orin1/orin2),
-> every CronJob then deployed (36) active, TimescaleDB, Grafana, and Telegram bot all Running.** (see ops manual §8
+> 2026-12-14: 5/7 k3s nodes Ready (1 control plane minipc + 4 workers pi1/pi2/pi3/tx2), orin1/orin2 DOWN since 2026-11-27 power cut,
+> every CronJob active (36), TimescaleDB, Grafana, and Telegram bot all Running.** (see ops manual §8
 > and pending-tasks for known gaps).
 > Doc map: this file = **architecture** (what the system is);
 > `market-data-pipeline-plan.md` = design history + build log;
@@ -238,8 +238,8 @@ whole DB via `pg_dump`.*
 | pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | agent v1.37.2 | Worker — Grafana + pg-backup pinned here |
 | k3s-cp (minipc) | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | server v1.37.2+k3s1 | **Control plane — tainted `CriticalAddonsOnly=true:NoExecute`** |
 | ahytx2-desktop | Jetson TX2, 7.7 GB RAM | <tx2-ip> (DHCP, router-reserved) | <tx2-tailnet-ip> | agent pinned v1.35.3+k3s1 | GPU/tainted worker + DB host + LLM gateway + image build host |
-| orin1 | Jetson Orin Nano, 8 GB, 1× GPU | <orin1-ip> | — | agent v1.37.2 | Worker — tainted `gpu=orin`, runs the STT/TTS voice layer (`stt-service:v3`, `tts-service:v2`, live 2026-11-19) |
-| orin2 | Jetson Orin Nano, 8 GB, 1× GPU | <orin2-ip> | — | agent v1.37.2 | Worker — tainted `gpu=orin`, GPU only: voice (STT/TTS) + robotics; **no market-data CronJobs** |
+| orin1 | Jetson Orin Nano, 8 GB, 1× GPU | <orin1-ip> | — | agent v1.37.2 | Worker — tainted `gpu=orin`, runs the STT/TTS voice layer (`stt-service:v3`, `tts-service:v2`, live 2026-11-19) **DOWN since 2026-11-27 power cut** |
+| orin2 | Jetson Orin Nano, 8 GB, 1× GPU | <orin2-ip> | — | agent v1.37.2 | Worker — tainted `gpu=orin`, GPU only: voice (STT/TTS) + robotics; **no market-data CronJobs** **DOWN since 2026-11-27 power cut** |
 
 - Network `<lan-cidr>`, gateway `<gateway-ip>`; LAN DNS = pi0. Admin from `<admin-host>`
   (<admin-tailnet-ip>) via `~/.kube/pi-cluster.yaml`.

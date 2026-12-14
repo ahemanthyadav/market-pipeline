@@ -29,8 +29,8 @@
 > ~~TX2 SSH credential stale~~ (false alarm: wrong SSH user, corrected below), Orin nodes unmonitored (no nodewatch/host-cron/SSH alias), workstation clock
 > skew.** **Node-local schedules are America/Los_Angeles — UTC−7 summer / UTC−8 winter**, so every node-local job's
 > UTC instant shifts by an hour at the DST boundary (only `telegram-digest` + `llm-narrative` are explicit IST).
-> **Voice manifests fixed (2026-11-17):** they select `hardware=orin-gpu` and tolerate `gpu=orin`; `stt-service:v3` + `tts-service:v2` live on orin1 since 2026-11-19 — see the Orin project row.
-> **Last full review: 2026-11-13** (owner: "fix all the problems found … also fix followups"): **orin2 in service**
+> **Voice services deployed (2026-12-14):** STT/TTS moved to standalone GPU-accelerated services on orin1/orin2 (no k3s). `stt-service` (whisper.cpp GPU on orin1:8000), `tts-service` (Piper GPU on orin2:8001). End-to-end TTS→STT round-trip verified. k3s-agent removed from both Orins (~300-500 MB RAM saved each).
+> **Last full review: 2026-12-13** (owner: "complete all that can be done"): workstation backup pulls found dead since
 > (data v7 + light v1 imported, uncordoned, fx + factors canaries ran ON orin2). **Corporate-actions backfill COMPLETE**
 > (cursor cleared, 1,140 symbols, 245 adj rows) → universe expansion ✅. **`marketdata-data:v7`**: price writers never store
 > a mid-session bar (`_common/sessions.py`; the node-local PT schedules caught NSE + APAC mid-session and the index
