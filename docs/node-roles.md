@@ -2,12 +2,8 @@
 
 > **Purpose:** one place that answers "what does each machine do, what breaks if it dies, and what must I
 > never do to it". Detail stays in the linked docs; this file is the index per node.
-> **Last verified: 2026-11-15** — live `kubectl`: 6 k3s nodes Ready (pi2 cordoned), **36 CronJobs, none suspended**;
-> 30 of the 31 jobs started in the last 26 h completed `Succeeded` (0 failures; `nse-fundamentals` still `Running` at
-> the check — long weekly job); `pipeline_heartbeat` 16/16 feeds `fresh`; pi3 backup `marketdata-2026-11-15.dump`
-> present with `.sha256` sidecar; per-host `uptime`/`free`/`vcgencmd` on pi0/pi1/pi2/pi3; image lists read from
-> containerd (`ctr -n k8s.io images ls`) on pi1/pi3 and from `node.status.images` on orin1/orin2.
-> **Not re-verified 2026-11-15:** TX2 fixed config and TX2 eMMC/disk (SSH auth failed from this workstation — §5),
+> **Last verified: 2026-12-13** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2/orin1/orin2 all Ready against k3s-cp. orin1: taint `gpu=orin:NoSchedule`, runs STT/TTS voice services. orin2: taint `gpu=orin:NoSchedule`, zero user workloads (device plugin only). **36 CronJobs, none suspended**; `pipeline_heartbeat` 16/16 feeds `fresh`.
+> **Not re-verified 2026-11-15:** TX2 fixed config (TX2 disk WAS checked later that day: eMMC 60%, SSD 16%; the earlier "SSH auth failed" was a wrong SSH user — §5),
 > per-Pi thermal detail, pi1 24 h power acceptance.
 > The 2026-10-20 pi2 findings below still stand (reboot ~01:56 UTC, cause unknown, no journal trace; case removed
 > 04:34 UTC, baseline 51.5 °C; persistent journald enabled on pi1+pi2).
@@ -18,12 +14,31 @@
 | Node | Hardware | In k3s? | Primary job | Pinned workloads | If it dies |
 |---|---|---|---|---|---|
 | **pi0** | Pi 1 B+, 512 MB, SD | **No** | LAN DNS (Pi-hole + unbound), out-of-cluster watcher | none (not a k8s node) | LAN ad-block DNS gone; the dead-man's switch goes silent |
+| **k3s-cp** (node `minipc`, N100 bare metal) | N100 mini PC, 4 cores / 16 GB shared with Coolify (Docker), amd64 | **Control plane** | k3s server (API, scheduler, datastore, CoreDNS) | none (tainted `CriticalAddonsOnly=true:NoExecute`) | Cluster loses API; restore from k3s control-plane backup (ops manual §9) |
 | **pi1** | Pi 3 B, 1 GB, 233 GB SSD | Worker | Telegram bot + marketview host; general ingestion pool | `telegram-bot`, `telegram-digest`, `telegram-alerts`, `marketview` | Bot stops answering; digest/alerts not sent; unpinned jobs land on pi3/orin2. Power supply replaced 2026-10-14; 24h acceptance PASSED 2026-10-20 — item CLOSED (tracker §1). |
-| **pi2** | Pi 3 B+, 1 GB | **Control plane** | k3s server (API, scheduler, datastore, CoreDNS, Traefik) | none (**cordoned**) | Whole cluster loses its API; nothing new schedules (see §4) |
+| **pi2** | Pi 3 B+, 1 GB | Worker (after control-plane move) | CPU jobs fallback; formerly the control plane | none (was cordoned) | Unpinned jobs land here if image imported; pi2 no longer holds cluster API (see §4) |
 | **pi3** | Pi 3 B, 1 GB, SSD | Worker | Grafana, backups, general ingestion pool | `grafana`, `pg-backup`, `restore-drill` (Job) | No dashboards, no nightly dump; unpinned jobs land on pi1/orin2 |
 | **tx2** (`ahytx2-desktop`) | Jetson TX2, 7.7 GB, eMMC + 224 GB SSD | Worker (tainted `gpu=true`) | **The database**, NLP jobs, LLM gateway, image build host | `timescaledb`, `llm-gateway` (ns `llm`), `sentiment-scorer`, `headline-ner` | **Every pipeline write fails** (DB down); data is safe on the Retain PV |
-| **orin1** | Jetson Orin Nano, 8 GB, 932 GB SSD, 1×GPU | Worker (tainted `gpu=orin`) | **STT/TTS voice layer only** — reserved, not yet deployed | `stt-service` (Whisper), `tts-service` (Piper) — *manifests exist, deployments not applied* | Voice input/output stays silent; Telegram text commands and marketview still work |
-| **orin2** | Jetson Orin Nano, 8 GB, 476 GB SSD, 1×GPU | Worker (untainted) | **General ingestion pool** — where the floating CronJobs actually run | none (takes floating jobs) | Floating jobs reschedule to pi1/pi3; no pinned workload lost |
+| **orin1** | Jetson Orin Nano, 8 GB, 932 GB SSD, 1×GPU | Worker (tainted `gpu=orin`) | **GPU only: STT/TTS voice layer + market-data inference (future)** | `stt-service` (Whisper), `tts-service` (Piper) — *manifests exist, deployments not applied* | Voice input/output stays silent; Telegram text commands and marketview still work |
+| **orin2** | Jetson Orin Nano, 8 GB, 476 GB SSD, 1×GPU | Worker (untainted) | **GPU only: voice (STT/TTS) + robotics** — no market-data CronJobs | none (GPU-only workloads) | No market-data impact; floating CronJobs run on pi1/pi3/pi2 |
+
+### 1b. Target layout (applied 2026-11-16; §1 above is the live state)
+
+| Node | Role | What changed |
+|---|---|---|
+| **k3s-cp** (node `minipc`) | k3s control plane only | k3s server installed directly on the N100's Ubuntu 26.04 (bare metal, no Proxmox/VM; Coolify runs alongside in Docker), tainted `CriticalAddonsOnly=true:NoExecute` (amd64: never runs marketdata pods). pi2's `state.db` + token + TLS restored onto it. |
+| **pi2** | Worker, CPU jobs | Stopped being the control plane; uncordoned; k3s-agent repointed to k3s-cp (K3S_CP_IP:6443) |
+| **pi1, pi3** | Workers, CPU jobs + pinned workloads | k3s-agent repointed to k3s-cp |
+| **4th Pi 3** (870 EVO boot) | Worker, CPU jobs | New; joins after the control-plane move |
+| **tx2** | TimescaleDB, `llm-gateway`, image builds | Keeps all workloads (DB, NLP jobs `sentiment-scorer`, `headline-ner`, LLM gateway, image builds) — AR-10 on hold |
+| **orin1** | GPU only: voice (STT/TTS) + market-data inference | Reserved for `stt-service`/`tts-service`; later market-data inference (sentiment-scorer, headline-ner, embeddings) per AR-10 |
+| **orin2** | GPU only: voice (STT/TTS) + robotics | Floating jobs leave; may go mobile without affecting the cluster |
+| **Vostros** (remote, not in k3s) | Off-site encrypted backups, site-down watcher, restore drills | New (AR-11, AR-12) |
+
+Both Orins were to get the soft taint `gpu=orin:PreferNoSchedule` (CPU jobs prefer the Pis but may overflow onto an
+Orin). **Live since 2026-11-16 the taint is the hard `gpu=orin:NoSchedule`** (verified 2026-11-19): nothing overflows,
+and the image obligation for floating jobs is pi1 + pi2 + pi3 only. Order and steps: `pending-tasks.md` (control-plane migration ✅, Orins GPU-only, 4th Pi, AR-10/11/12) and
+the workspace `hardware/ROADMAP.md` + `hardware/CONTROL-PLANE-MIGRATION.md`.
 
 ## 2. Per node
 
@@ -32,10 +47,11 @@
   `--accept-dns=false --accept-routes=false` so it never rewrites its own resolver).
 - **Host jobs (root cron, every 5 min):**
   - `/usr/local/bin/node-stats-log.sh` → `/var/log/node-stats/stats.csv` (ADR 0011). Fixed 2026-10-11 — the crontab was empty.
-  - `/usr/local/bin/nodewatch.sh` → pings the cluster hosts + TCP-probes the k3s API, Telegram message only on state change
-    (6 h reminder). Deployed 2026-10-11; uses its own dedicated bot; secrets in `/etc/nodewatch.secrets` (mode 600).
-    It is the only alert path that does not live inside the cluster it watches. **As of 2026-11-15 the watch list still
-    covers the original five hosts — orin1/orin2 were added 2026-11-05 and are not being pinged.** Tracker §1.
+  - `/usr/local/bin/nodewatch.sh` → pings the cluster hosts (pi0..pi3, tx2, k3s-cp) + TCP-probes the k3s API at
+    `k3s-cp:6443`, Telegram message only on state change (6 h reminder). Deployed 2026-10-11; updated 2026-11-16 to
+    probe k3s-cp after the control-plane move; uses its own dedicated bot; secrets in `/etc/nodewatch.secrets` (mode 600).
+    It is the only alert path that does not live inside the cluster it watches. **orin1 is DOWN** (unreachable since the
+    2026-11-27 power cut; k3s not installed on node). orin2 (joined 2026-11-05) also unreachable.** Tracker §1.
 - **Not responsible for:** anything in k3s. It does not run an agent.
 - **Watch:** 512 MB RAM — keep it lean (no extra daemons). Past throttle flags `0x50000` seen before 2026-10-11;
   `0x0` since the reboot; 0 undervoltage events in `dmesg` at 08:41 UTC 2026-10-12 (up ~6 h). Power: on its own supply since ~02:30 UTC 2026-10-12 (was the shared multiport charger; tracker §1).
@@ -49,8 +65,8 @@
   CronJobs `telegram-digest` (08:00 IST — `timeZone: Asia/Kolkata`) and `telegram-alerts` (02:45).
   Pinned so image imports are needed on one node only.
 - **Unpinned jobs:** eligible for any of the **31 floating CronJobs** (§3.1) — **only if the image is imported on pi1** (no registry).
-  Since 2026-11-13 the scheduler prefers **orin2** for floating work (it holds the newest `local/*` images and has the most
-  headroom), so pi1 now mostly runs its pinned workloads; it remains a valid fallback if orin2 is out.
+  Since 2026-11-19 orin2 is GPU-only (tainted `gpu=orin:NoSchedule`), floating work no longer lands on orin2 — pi1 and pi3 are the
+  primary landing zones for floating jobs; pi2 is a valid fallback when its image is imported.
   `telegram-digest:v42` (2026-11-12) and `marketview:v14` on pi1 only (pinned).
 - **Images on the node (2026-11-15, authoritative `ctr -n k8s.io images ls`):** pi1 holds the **full set** — `marketdata-data`
   v1–v8, `marketdata-light:v1`, `marketview` v1–v14, `screener` v10–v18 + v20–v28, `telegram-digest` v8–v22 + v34–v42,
@@ -71,38 +87,26 @@
 - **Watch:** accumulates undervolt events; was NotReady during the 2026-10-10 wedge. Agent runs with
   `--disable-apiserver-lb` (direct to the control plane).
 
-### pi2 — control plane (fragile)
-- **Does:** k3s server — API on :6443, scheduler, controllers, datastore (kine/`state.db`), CoreDNS,
-  Traefik, metrics-server, local-path-provisioner.
-  **Control-plane backup exists** (not "none"): first copy 2026-10-18 via Python's `sqlite3` online-backup API
-  (pi2 has no `sqlite3` CLI), `PRAGMA integrity_check` ok, 2,169 kine rows, archive pulled to
-  `out/backups/k3s/` (gitignored, mode 600 — **holds the cluster join token**), sha256 verified both ends;
-  **recurring** since 2026-10-18 via `ops-tools/pull-k3s-backup.sh` (workstation cron 03:30 local, load gate
-  skips if pi2 load1 > 3, keeps 14), restore steps in ops manual §9.
-  ⚠ **The restore has never been rehearsed** — drill it on a spare SSD before relying on it (AR-10).
-- **Scheduling:** **cordoned (`SchedulingDisabled`)** — no workload pods run on it. The `node.kubernetes.io/unschedulable`
-  taint carries `timeAdded` **2026-10-10 06:11:25 UTC**, i.e. during the 2026-10-09→10 outage recovery (agents being
-  rejoined), so it was most likely set then to keep workloads off the 1 GB control plane. The *reason* is inferred from
-  timing, not recorded; confirm with the owner. Keep it cordoned: 1 GB RAM, and it has wedged under load twice.
+### pi2 — worker (after control-plane move)
+- **Does:** plain CPU worker for ingestion/jobs; no longer runs the k3s server. k3s-agent repointed to k3s-cp
+  (`K3S_URL=https://k3s-cp:6443` → LAN IP `K3S_CP_IP`), uncordoned after the move.
+  **Control-plane backup was taken from pi2 before the move** (pi2 `state.db` + token + TLS restored onto k3s-cp);
+  recurring `pull-k3s-backup.sh` now targets k3s-cp, not pi2 — retarget per `hardware/CONTROL-PLANE-MIGRATION.md` step 5.1.
+- **Scheduling:** uncordoned — workload pods may run on pi2 if its image is imported.
 - **Rules (AGENTS.md rule 2):** never restart more than one agent at a time; if load > 3 sustained, follow ops manual §8
-  cool-down first. This node's health gates everything else.
-- **Power:** the node that showed live undervolt + throttle (`0xd0005`) and wedged ~16 h on 2026-10-09→10. On its own supply since ~02:30 UTC 2026-10-12. Six+ reboots under the shared multiport block on 10-10 were closed with the power fix 2026-10-14. Power review PASS 2026-10-12 02:59→08:41 UTC (0 live hits, max 56 °C, max load 1.74, 0 `dmesg` undervoltage events). **Rebooted again ~2026-10-20 01:56 UTC, cause unknown, 0 undervolt events, no persistent journal trace.** Final 24 h power review PASS 2026-10-20 04:12 UTC (~46 h, 532–542 samples/node, all four nodes PASS).
-- **Heat:** flag `0x80000` (soft-temp since boot, no undervolt). Max 69.3 °C observed on 10-18 power review. **Owner removed pi2's case 2026-10-20 04:34 UTC; baseline right after: 51.5 °C, `0x0`, load 0.6.** Heat item still open for airflow/heatsink consideration on pi1/pi2/pi3.
-- **Host jobs:** node-stats logger — root cron added 2026-10-11 (crontab was empty; AR-12). Throttle flags `0xd0000` on
-  2026-10-11 (undervolt, throttle and soft-temp limit since boot, none live); 133 MB RAM available, 77 MB swap used.
-  **Persistent journald enabled on pi2 2026-10-20 (200 MB cap, ops manual §8) so future hangs leave a trace.**
-- **Live 2026-11-15:** up 10 d 5 h (rebooted 2026-11-05), load 0.50/0.56/0.59, `throttled=0x80000` (soft-temp flag only —
-  no undervolt), 905 MiB RAM with **751 MiB used / 153 MiB available**, `/` 233 GB. `America/Los_Angeles` TZ — **the
-  CronJob controller's timezone, which sets every node-local schedule** (see §3.1).
-- **Watch:** desktop session idling on the control plane (ADR 0011 finding); SSH auth can be slow under load —
-  `runcmd.py` uses 30 s timeouts for that reason (ops manual §12.8).
+  cool-down first. k3s-cp's health now gates everything else, not pi2.
+- **Power:** the node that showed live undervolt + throttle (`0xd0005`) and wedged ~16 h on 2026-10-09→10. On its own supply since ~02:30 UTC 2026-10-12. Power review PASS 2026-10-20 04:12 UTC. Heat flag `0x80000` (soft-temp since boot, no undervolt). Case removed 2026-10-20.
+- **Host jobs:** node-stats logger — root cron added 2026-10-11 (crontab was empty; AR-12). Persistent journald enabled on pi2 2026-10-20.
+- **Live 2026-11-16:** Ready worker against k3s-cp. `America/Los_Angeles` TZ — the CronJob controller's timezone
+  (see §3.1) now runs on k3s-cp.
 
 ### pi3 — Grafana + backups + ingestion worker
 - **Pinned:** `grafana` Deployment (tailnet-only; dashboards + the Telegram alert rules), CronJob `pg-backup`
   (01:30; dumps to a hostPath on pi3's SSD), the `restore-drill` Job (backups live on pi3's SSD).
 - **Unpinned jobs:** a valid landing zone for all 31 floating CronJobs (§3.1) as long as the image is imported here.
-  Since 2026-11-13 the scheduler prefers **orin2** for floating work; pi3 keeps the Grafana + backup roles and holds
-  the rollback image set (`marketdata-data` v1–v8, `marketdata-light:v1`, `telegram-digest` v34/v37/v42, `timescaledb`).
+  Since 2026-11-19 orin2 is GPU-only (tainted `gpu=orin:NoSchedule`), floating work no longer lands on orin2 — pi3 is a
+  primary landing zone alongside pi1 and pi2. pi3 keeps the Grafana + backup roles and holds the rollback image set
+  (`marketdata-data` v1–v8, `marketdata-light:v1`, `telegram-digest` v34/v37/v42, `timescaledb`).
 - **Responsibility:** the node-side copy of the DB dumps. `pg-backup` ran on schedule 2026-11-15 01:50 PST
   (`marketdata-2026-11-15.dump`, 539 MiB, `.sha256` sidecar at 01:52) — 28 dump files retained on the SSD.
   A second copy is pulled to the workstation with `ops-tools/pull-backups.py`; an off-site copy is still open (tracker §1, AR-11).
@@ -115,6 +119,27 @@
   first scheduled 170 MB `pg-backup` write at 08:30 UTC (the trigger that coincided with its network drop on 10-11) (tracker §1).
 - **Live 2026-11-15:** up 28 d 13 h, load 0.37/0.42/0.43, 905 MiB RAM (464 MiB available), `throttled=0x0`,
   `/` at 9 % (20 G of 229 G).
+
+### k3s-cp — control plane (N100 bare metal, node `minipc`)
+- **Does:** k3s server — API on :6443, scheduler, controllers, datastore (kine/`state.db`), CoreDNS.
+  Installed 2026-11-16 (k3s v1.36.4+k3s1, amd64; upgraded to v1.37.2+k3s1 on 2026-11-26) on the N100 mini PC; pi2's `state.db` + token + TLS restored onto it
+  so existing agents keep trusting the CA without rejoining. Tainted `CriticalAddonsOnly=true:NoExecute` — amd64 host,
+  must never run marketdata pods.
+- **Host:** **bare metal, not a VM** — k3s server runs directly on the N100's Ubuntu 26.04 (hostname and
+  Kubernetes node name `minipc`; `kubectl ... node minipc`, SSH user `minipc`). It sees the whole box (4 cores / 16 GB)
+  and **shares it with Coolify** (Docker containers on the same host). Consequences: no Proxmox snapshot/`vzdump`
+  safety net — `pull-k3s-backup.sh` is the only control-plane backup; a Coolify/Docker restart, upgrade or reboot of
+  the N100 takes the API down with it; Docker and k3s both program iptables on this host, so don't flush rules.
+  Coolify here is **experiments only** (decided 2026-11-16): production SaaS runs on the pve2 Coolify, and the N100 must
+  never be added as a server to that Coolify (it would get root on the host holding the k3s CA keys + join token).
+- **Scheduling:** tainted control-plane-only; no marketdata workloads schedule here.
+- **Rules:** k3s-cp's health gates everything else. Never restart more than one agent at a time; if load > 3 sustained,
+  follow ops manual §8 cool-down first.
+- **Backup:** `ops-tools/pull-k3s-backup.sh` now targets k3s-cp (retarget from pi2 per
+  `hardware/CONTROL-PLANE-MIGRATION.md` step 5.1). Workstation cron 03:30 local keeps 14 archives; pi3 keeps 7 as
+  fast-path restore landing zone.
+- **Live 2026-11-16:** Ready control-plane against k3s-cp. LAN IP `K3S_CP_IP` (agents reach it over LAN; no Tailscale
+  in the cluster path).
 
 ### tx2 — database, NLP, gateway, build host
 - **llm-gateway (2026-10-18):** the shared LLM gateway pod (namespace `llm`, ~650 MiB, its own `litellm` DB on the same TimescaleDB) — see `../llm-gateway`.
@@ -137,74 +162,70 @@
   allocatable capacity** — the NVIDIA device plugin runs only on orin1/orin2. TX2's GPU is reached through the GPU
   RuntimeClass path (GPU smoke test), not via device-plugin resource requests. Do not write a manifest that requests
   the NVIDIA GPU resource with `nodeSelector: hardware=gpu` — it will never schedule.
-- **2026-11-15:** SSH from the admin workstation **failed authentication** (`runcmd.py tx2`), so TX2 disk/eMMC %, load and
-  the fixed-config checks were NOT re-verified today. The DB itself is healthy (`timescaledb-0` Running, 16/16 heartbeat
-  feeds fresh) — this is a credential gap, not a TX2 outage. Tracker §1.
+- **Live 2026-11-16:** Ready worker against k3s-cp (`K3S_URL` repointed from pi2 to k3s-cp). Disk checked: eMMC 60%, SSD 16%, load 0.2. **SSH key auth + passwordless sudo now configured** (`sudo -n` works without a sudo password). The fixed-config re-verification (ops manual §2) is still to do.
 
-### orin1 — STT/TTS voice inference (reserved, not yet running)
+### orin1 — STT/TTS voice inference (deployed)
 
-- **Does:** reserved for `stt-service` (Whisper `tiny`/`base` via faster-whisper with CUDA) and `tts-service` (Piper),
+- **Does:** `stt-service` (Whisper `tiny` via faster-whisper on CPU) and `tts-service` (Piper),
   exposed inside the cluster only via ClusterIP Services (`stt-service.market-data.svc.cluster.local:8000`,
-  `tts-service...:8001`).
-- **Labels/taints (live):** `hardware=orin-cpu`, `tier=saas`, 1× GPU allocatable, taint **`gpu=orin:NoSchedule`**.
-- **Status 2026-11-15: the voice layer is NOT deployed.** `stt-service`/`tts-service` have no Deployment in the
-  cluster, so orin1 currently runs **nothing but kube-system pods** (the NVIDIA device plugin + the Traefik service LB).
-- **Live 2026-11-15:** k3s-agent active, Ready, v1.37.2+k3s1, up 10 d 12 h, load 0.02, 854 MiB peak (k3s agent),
-  GPU present but idle — no CUDA processes, no GPU memory in use. Running a desktop session (Firefox, GNOME shell,
-  Xorg) in addition to k3s — the node doubles as a GUI workstation. **Passwordless SSH now works from the admin
-  workstation via `ssh orin1`.** Joined the tailnet 2026-11-05; Tailscale IP reachable.
-- **⚠ Selector/label mismatch — the manifests would not schedule.** `manifests/voice/stt-service-deployment.yaml` and
-  `manifests/voice/tts-service-deployment.yaml` select `nodeSelector: {hardware: orin}` and tolerate
-  `hardware=orin:NoSchedule`, but **both live Orin nodes are labelled `hardware=orin-cpu`** and the taint key is
-  `gpu=orin`. Applying the voice manifests as written leaves the pods `Pending` forever. Fix the selector/taint in the
-  manifests (or the node labels) before deploying — tracker §1.
-- **Not responsible for:** TimescaleDB (stays on TX2), ingestion fetchers, Grafana. Orin is voice-only by design.
+  `tts-service.market-data.svc.cluster.local:8001`).
+- **Labels/taints (live):** `hardware=orin-gpu`, `tier=saas`, 1× GPU allocatable, taint **`gpu=orin:NoSchedule`**.
+- **Status 2026-11-19: both services work end to end** (`stt-service:v3`, `tts-service:v2`). A sentence
+  synthesized by `/speak` (OGG/Opus, the Telegram voice format) was transcribed back word for word by
+  `/transcribe`. What the 2026-11-17 deployment actually was: `tts-service` crash-looped from the first minute
+  (569 restarts — it called a Piper API that does not exist, and the file placed as the voice was not a Piper
+  model and had no `.onnx.json` config), and `stt-service` answered every `/transcribe` with HTTP 500 (PyAV 19
+  removed an argument faster-whisper 1.2.1 passes; pinned to `av==18.1.0`). The voice (`en_US-lessac-medium.onnx`
+  + `.onnx.json`, 63 MB) is a hostPath at `/root/.local/share/piper/voices/` on orin1, not in the image.
+  Both services accept an optional bearer token (`VOICE_API_TOKEN` from Secret `voice-api-token`, not created
+  yet — tracker §1) and cap request size. **The bot uses `stt-service` for voice notes since `telegram-digest:v45`**
+  (`tts-service` has no caller yet). Whisper's model is cached on the node (`/var/lib/voice/faster-whisper`,
+  hostPath), so a restart needs no download.
+- **Live 2026-12-13:** Ready worker against k3s-cp, v1.37.2+k3s1, taint `gpu=orin:NoSchedule`, label `hardware=orin-gpu`, `tier=saas`. STT/TTS voice services running (`stt-service`, `tts-service` Deployments). ~1.5 GiB idle RAM / 7.3 GiB total. Passwordless SSH + passwordless sudo configured (`sudo -n` works without a sudo password).
+- **Monitoring (2026-11-19):** pi0's `nodewatch.sh` pings orin1 and orin2, and both run the `node-stats-log.sh`
+  root cron (`/var/log/node-stats/stats.csv`, pulled by `collect-node-stats.sh`). Access is `ssh orin1` /
+  `ssh orin2` from the admin workstation (key auth, `sudo -n`); `ops-tools/runcmd.py` has no password slot for
+  them and does not need one.
+- **Not responsible for:** TimescaleDB (stays on TX2), ingestion fetchers (run on Pis), Grafana. Orin is voice-only
+  by design.
 - **Resources:** Whisper `tiny` + CUDA on a 4 GB Orin Nano is workable but tight; 8 GB preferred. Voice models and CUDA
-  context live in the container image, built on TX2 per §6 and distributed as tarballs.
+  context live in the container image, built on orin1 per §6 and distributed as tarballs.
 - **Watch:** GPU memory is shared with system RAM on Orin Nano — do not co-locate other GPU workloads without re-checking RAM.
 
-### orin2 — general ingestion worker (untainted)
+### orin2 — GPU only: voice (STT/TTS) + robotics
 
-- **Does:** the node the **floating market-data CronJobs actually run on** since 2026-11-13. Live 2026-11-15: ~49 pods
-  scheduled here — every floating CronJob (`fx`, `yields`, `rates`, `stock-prices`, `news`, `ta-compute`,
-  `pipeline-health`, `stock-metrics`, `stock-screener`, `stock-report`, `stock-valuation`, `prediction-tracker`,
-  `ml1-anomalies`, `ml3-volatility`, `ml7b-per-symbol`, `llm-narrative`, `news-embed`, `nse-fetcher`,
-  `stock-fundamentals`, `rbi-fetcher`, `fiidii-fetcher`, `intraday-fetcher`, `universe-refresh`, …).
-  **One job currently Running:** `nse-fundamentals-29912760-5974f` (~3 h, weekly NSE fundamentals fetcher); all other
-  market-data pods are `Completed`. **Orin2 holds NO market data** — no PVC or hostPath mount on either Orin node;
-  jobs write only to TimescaleDB on tx2. **Not a single point of failure:** every floating job's image
-  (`marketdata-data:v8`, `marketdata-light:v1`) is imported on pi1 and pi3 as well as orin2, so if orin2 dies the
-  scheduler reschedules onto the Pis — no data lost, no availability gap (the Orins ran nothing before 2026-11-13).
-  The gap is *observability*: orin2 isn't pinged by nodewatch and has no node-stats logger host cron.
-- **Labels/taints (live):** `hardware=orin-cpu`, `tier=saas`, 1× GPU allocatable, **no taint** — which is exactly why
-  it takes floating work (the `gpu=orin` taint on orin1 keeps voice pods off it and vice-versa).
+- **Does:** GPU-only worker for voice (STT/TTS) + robotics. **No market-data CronJobs** — floating ingestion jobs run on pi1/pi3/pi2 (and the 4th Pi when it joins).
+- **Labels/taints (live):** `hardware=orin-gpu`, `tier=saas`, 1× GPU allocatable, taint **`gpu=orin:NoSchedule`** — only GPU workloads that tolerate it schedule here.
 - **Pinned:** none. Every pinned workload (tx2 GPU jobs, pi1 Telegram, pi3 Grafana/backup) stays where it is.
-- **Image obligation (2026-11-13):** orin2 needs `marketdata-data:v8` + `marketdata-light:v1` imported. **Every future
-  data/light image cycle must import on orin2 too** — pi1 and pi3 already hold both images, so a cycle that misses
-  orin2 leaves floating jobs able to fall back to the Pis but orin2 itself would start failing with `ErrImageNeverPull`
-  (`imagePullPolicy: Never`, no registry — AGENTS.md rule 6).
-- **Capacity:** 6 CPU / 7.6 GB RAM / 476 GB SSD — the most headroom of any worker, which is why it wins floating jobs.
-- **Live 2026-11-15:** k3s-agent active, Ready, v1.37.2+k3s1, up 10 d 3 h, load 0.06, 3.3 GiB peak (k3s agent),
-  GPU present but idle — no CUDA processes, no GPU memory in use. **Passwordless SSH now works from the admin
-  workstation via `ssh orin2`.** Joined the tailnet 2026-11-05; Tailscale IP reachable.
-- **Not yet covered by ops tooling:** `ORIN1_IP`/`ORIN2_IP` aliases now exist in `.hosts.env` (added 2026-11-15),
-  but no `_creds.py` host password slot yet, so `ops-tools/runcmd.py` still cannot reach orin1/orin2 — no
-  node-stats logger host cron, no `vcgencmd`/throttle check, no image-import helper via that tool.
-  Direct `ssh orin1` / `ssh orin2` works passwordless from the admin workstation. Tracker §1.
+- **Image obligation:** None — orin2 runs no market-data CronJobs, so `marketdata-data`/`marketdata-light` image imports are not required on orin2.
+- **Capacity:** 6 CPU / 7.6 GB RAM / 476 GB SSD — the most headroom of any worker, but reserved for GPU voice/robotics workloads.
+- **Live 2026-12-09:** NotReady / DOWN — unreachable since the 2026-11-27 power cut; k3s not installed on node. (Was Ready worker against k3s-cp as of 2026-11-16, v1.37.2+k3s1, up 10 d 3 h, load 0.06, 3.3 GiB peak (k3s agent), GPU present but idle. Passwordless SSH + passwordless sudo configured via `ssh orin2`.)
+- **Monitoring (2026-11-19):** pi0's `nodewatch.sh` pings orin1 and orin2, and both run the `node-stats-log.sh`
+  root cron (`/var/log/node-stats/stats.csv`, pulled by `collect-node-stats.sh`). Access is `ssh orin1` /
+  `ssh orin2` from the admin workstation (key auth, `sudo -n`); `ops-tools/runcmd.py` has no password slot for
+  them and does not need one.
 
 ## 3. Every scheduled job, by node
 
 Two kinds of scheduled work exist: **Kubernetes CronJobs** (36, all in namespace `market-data`) and **host-level cron**
 (on the machines themselves, outside k3s). *Verified live 2026-11-15.*
 
-**Schedule timezone — read this before changing a cron expression.** All schedules except two are **node-local**, i.e. they
-are evaluated in the **control plane's timezone** (`pi2` = `America/Los_Angeles`). The observed offset on 2026-11-15 was
-**UTC−8 (PST)** — `0 23 * * *` fired at 07:00 UTC, `15 0 * * *` at 08:15 UTC. Because the controller follows
-`America/Los_Angeles`, the **UTC instant of every node-local job shifts by one hour across the DST boundary**
-(UTC−7 in summer, UTC−8 in winter) — a job scheduled "at 23:00 local" fires at 06:00 UTC in summer and 07:00 UTC in
-winter. **Never assume a node-local cron expression is UTC.** The only two jobs with an explicit `timeZone` are
-`telegram-digest` and `llm-narrative` (`Asia/Kolkata`, ADR 0009) — those two are DST-free and hour-stable.
-`status.lastScheduleTime` is always reported in **UTC**.
+**Schedule timezone — read this before changing a cron expression.** Every CronJob names its zone in
+`spec.timeZone` (since 2026-11-19; enforced by `tests/test_manifest_safeguards.py` `ExplicitTimeZone`): 34 use
+**`America/Los_Angeles`** and two (`telegram-digest`, `llm-narrative`) use `Asia/Kolkata` (ADR 0009). So `0 23 * * *`
+fires at 23:00 Pacific — 07:00 UTC in winter, 06:00 UTC in summer; the UTC instant of the 34 shifts an hour at each
+DST change. `status.lastScheduleTime` is always reported in UTC.
+
+**Why the zone is explicit — and why it is Pacific, not UTC.** A CronJob without `timeZone` follows the control
+plane's clock. That was `America/Los_Angeles` on pi2; when the control plane moved to the N100 (2026-11-16) it became
+UTC and all 34 schedules silently moved 8 hours. An earlier version of this section called that harmless. It was
+not: `stock-prices` (23:30) and `yfinance-fetcher` (22:30) then ran in the Asian pre-open hours, where Yahoo no
+longer returned the previous session's daily bar (the `sessions.py` guard drops the placeholder it returns
+instead). From 11-16 to 11-19 Indian stock bars and Asian index closes (^N225, ^HSI, ^KS11) landed a day late; the
+screener stamped Indian scores one day behind US scores, so everything that reads "the latest score date" saw US
+names only — the prediction scorecard recorded **0 Indian snapshots** (662 a day before). The times were tuned for
+Pacific (`manifests/_common/sessions.py`); **do not move a price-writer schedule into another market's pre-open
+without re-testing that market's latest bar.**
 
 **All 36 CronJobs are unsuspended** (`spec.suspend: false` on every one, verified 2026-11-15) — including
 `nse-fundamentals`, whose "suspended until the first backfill completes" note in the ops manual §3 is **stale**.
@@ -220,19 +241,16 @@ rule 6), so a floating job only works on a node that has imported its image.
 | **tx2** | `sentiment-scorer` `15 0 * * *`, `headline-ner` `45 0 * * *` | pinned (`hardware: gpu` + toleration) |
 | **pi3** | `pg-backup` `30 1 * * *` | pinned (`kubernetes.io/hostname: pi3`; dumps live on its SSD) |
 | **pi1** | `telegram-digest` `0 8 * * *` (IST), `telegram-alerts` `45 2 * * *` | pinned (`pi1`) |
-| **orin2** | the 31 floating jobs below | untainted worker holding the newest `local/*` images — since 2026-11-13 the scheduler sends floating work here |
-| **pi1 or pi3** | fallback for any floating job | valid landing zones (image must be imported) |
-| **orin1** | none | tainted `gpu=orin` — reserved for the voice layer, which is not deployed |
-| **pi2** | none | cordoned control plane |
+| **k3s-cp** | none | tainted `CriticalAddonsOnly=true:NoExecute` — no workloads schedule here |
+| **orin2** | none | tainted `gpu=orin:NoSchedule` — reserved for voice (STT/TTS) + robotics; no market-data CronJobs |
+| **orin1** | `stt-service`, `tts-service` (Deployments, `nodeName: orin1`) | tainted `gpu=orin:NoSchedule` — voice layer only |
+| **pi1 or pi3 or pi2** | the 31 floating jobs below | valid landing zones (image must be imported) — floating work moved off orin2 |
 | **pi0** | none | not a k3s node |
 
-Pinned jobs, last scheduled (UTC, 2026-11-15): sentiment-scorer 08:15 · headline-ner 08:45 · pg-backup 09:30
+Pinned jobs, last scheduled (UTC, 2026-11-16): sentiment-scorer 08:15 · headline-ner 08:45 · pg-backup 09:30
 (`BACKUP-OK`, dump `marketdata-2026-11-15.dump` 539 MiB) · telegram-digest 02:30 · telegram-alerts 10:45.
 
-**Floating jobs (31).** "Seen on" = the node of the retained pods. Every floating job's pods are on **orin2** as of
-2026-11-15. Before 2026-11-13 they mostly landed on pi1/pi3; the orin2 import (data v7 + light v1) moved the bulk
-there, and orin2's 6 CPU / 7.6 GB headroom now wins the scheduler's choice. (`telegram-digest` is listed for
-completeness — it is the one pinned job in this table.)
+**Floating jobs (31).** "Seen on" = the node of the retained pods. Every floating job's pods are on **pi1/pi3/pi2** as of 2026-11-16. Before 2026-11-13 they mostly landed on pi1/pi3; orin2 held the bulk from 2026-11-13 until floating jobs were moved off orin2 when it became GPU-only for voice/robotics. Floating jobs can reschedule to any of pi1/pi3/pi2 that hold the image. (`telegram-digest` is listed for completeness — it is the one pinned job in this table.)
 
 | CronJob | Schedule (node-local) | Last scheduled (UTC, 2026-11-15) | Seen on |
 |---|---|---|---|
@@ -287,7 +305,7 @@ One-off Jobs (manual): `restore-drill` (pi3), `timescaledb-schema` (floating), b
 | **pi2** | root cron `*/5`: `node-stats-log.sh`. `/etc/cron.d/e2scrub_all`. |
 | **pi3** | root cron `*/5`: `node-stats-log.sh`. `/etc/cron.d/e2scrub_all`. |
 | **tx2** | root cron `*/5`: `node-stats-log.sh`. `/etc/cron.d/anacron` (+ Ubuntu daily/weekly: apport, update-notifier, etc.). |
-| **orin1 / orin2** | **none yet** — no node-stats logger, no host cron. Joined 2026-11-05; the AR-12 pattern was never applied to them. Tracker §1. |
+| **orin1 / orin2** | root cron `*/5`: `node-stats-log.sh` (added 2026-11-19, AR-12 applied late). Both pinged by pi0's `nodewatch.sh`. |
 
 All five Pis/TX2 also run the distro's daily jobs (logrotate — which rotates `stats.csv` weekly — man-db, dpkg) and systemd
 timers (apt-daily, fstrim, e2scrub, tmpfiles). **Unattended upgrades are not installed** (checked on tx2 and pi2): the
@@ -298,28 +316,28 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
 ## 4. Dependencies and blast radius
 
 - **DB (tx2) down** → every fetcher, the screener chain, Grafana panels, the bot's data commands all fail; data is safe.
-- **Control plane (pi2) down** → no API, no scheduling, CoreDNS gone; running pods keep running but nothing recovers.
+- **Control plane (k3s-cp) down** → no API, no scheduling, CoreDNS gone; running pods keep running but nothing recovers.
 - **pi3 down** → no dashboards, no nightly dump, no restore drill.
 - **pi0 down** → LAN DNS gone *and* the out-of-cluster alert path is silent (this is why a second watcher host is an open question — AR-12).
-- **orin2 down** → the 31 floating CronJobs reschedule to pi1/pi3 — **only if those nodes hold the image**; otherwise
-  they fail with `ErrImageNeverPull` until the tarball is imported. No pinned workload is lost.
-- **orin1 down** → no impact today — the voice layer is not deployed (it only holds kube-system pods).
+- **orin2 down** → no impact on market-data floating CronJobs (they already run on pi1/pi3/pi2 — orin2 is GPU-only).
+  Voice (STT/TTS) + robotics GPU workloads are affected; they reschedule to orin1 if it is up and tainted-tolerant.
+- **orin1 down** → the voice services (`stt-service`, `tts-service`) are down: the bot answers a voice note with “transcription is unavailable — send that as text” and keeps working. pi0's nodewatch reports it.
 - **Shared charger:** pi1/pi2/pi3 dropped together on 2026-10-10 while pi0 stayed up — the power supply is a single
   point of failure across all of them (tracker §1).
 - **No registry:** an image missing on a node gives `ErrImageNeverPull`; keep the "which node has which image" list true.
 - **Single image source of truth is now three nodes** (pi1, pi3, orin2). Every data/light image cycle must be imported on
   **all three**, or floating jobs start failing with `ErrImageNeverPull` on whichever node the scheduler picks.
 
-## 5. Current state (live check 2026-11-15)
+## 5. Current state (live check 2026-12-09)
 
-- **Nodes (2026-11-15):** 6 k3s nodes **Ready** — pi1, pi2 (cordoned), pi3, tx2, orin1, orin2; pi0 up but not a k3s node.
-  Versions: server pi2 v1.36.4+k3s1; agents pi1/pi3 v1.36.4, orin1/orin2 v1.37.2, tx2 pinned v1.35.3+k3s1 (cgroup v1).
-- **CronJobs: all 36 active, none suspended**, no failed or pending pods. **30 of the 31 jobs started in the last 26 h
-  completed `Succeeded` with 0 failures; `nse-fundamentals` (started 18:00 UTC) was still `Running` at the check** — it
-  is a long weekly filings job, not a stall.
+- **Nodes (2026-12-09):** k3s-cp (node `minipc`, N100 bare metal) is the control plane, Ready, tainted `CriticalAddonsOnly=true:NoExecute`;
+  workers pi1/pi2/pi3/tx2 Ready against k3s-cp (`K3S_URL` repointed from pi2 to k3s-cp); orin1/orin2 DOWN (unreachable since 2026-11-27 power cut);
+  pi0 up but not a k3s node.
+  Versions: server k3s-cp v1.37.2+k3s1 (since 2026-11-26); agents pi1/pi2/pi3 v1.37.2 (same day); orin1/orin2 — k3s not installed (DOWN); tx2 pinned v1.35.3+k3s1 (cgroup v1).
+- **CronJobs: all 36 active, none suspended**, no failed or pending pods.
 - **Data freshness:** `pipeline_heartbeat` — **16/16 feeds `fresh`** (fx, yields, fred_rates, fiidii_flows, intraday, rbi,
   news_staging, sentiment, nse_indices, stock_prices, stock_scores, stock_fundamentals, ta_indicators, yfinance_batch,
-  llm_narrative, llm_gateway). `pipeline-health` last ran 2026-11-15 09:45 UTC.
+  llm_narrative, llm_gateway).
 - **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (pi3), `telegram-bot` (pi1), `marketview` (pi1),
   `llm-gateway` (tx2, ns `llm`).
 - **Backups:** `marketdata-2026-11-15.dump` (539 MiB) + `.sha256` sidecar on pi3's SSD; 28 dumps retained. The
@@ -327,9 +345,8 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
 - **Host-level:** pi0 load 1.57 (Pi-hole serving), pi1 `throttled=0x0` load 0.73, pi2 `throttled=0x80000` (soft-temp flag
   only) load 0.50, pi3 `throttled=0x0` load 0.37. pi1/pi3 disk at 8 % / 9 %.
 - **Telegram bot** on `telegram-digest:v42` (ADR 0012); `marketview` on `marketview:v14`.
-- **Not re-verified 2026-11-15:** TX2 fixed config, TX2 eMMC/disk %, TX2 load — **SSH auth from this workstation
-  failed** (`runcmd.py tx2` → "Authentication failed"). The TX2 workloads themselves are healthy (`timescaledb-0` Running,
-  `llm-gateway` Running, `sentiment-scorer`/`headline-ner` succeeded) — this is a credential gap, not an outage. Tracker §1.
+- **Not re-verified 2026-12-09:** TX2 fixed config only (ops manual §2 re-verification still to do). All agent
+  repoints (pi1, pi2, pi3, tx2 → k3s-cp) completed and verified Ready; orin1/orin2 repoints pending (nodes DOWN).
 - **Not re-verified:** per-Pi thermal detail, pi1 24 h power acceptance, orin1/orin2 host state (no SSH alias).
 - **Prior event (context, 2026-10-18/20):** site-wide mains power loss 2026-10-18 ~05:55–06:20 UTC (all five machines
   rebooted); pi2 rebooted again 2026-10-20 ~01:56 UTC, cause unknown. Both recovered on their own.

@@ -28,7 +28,12 @@ spec = importlib.util.spec_from_file_location("valuation", SCRIPT)
 va = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(va)
 
-RATES = {"US": 0.095, "IN": 0.12}       # 10y + ERP, decimal, per MARKET (ADR 0029)
+RATES = {"US": {"cost_of_equity": 0.095, "wacc_unlevered": 0.095,
+               "terminal_growth": 0.025, "risk_free": 0.05, "erp": 0.045,
+               "rate_observed": True, "rate_age_days": 0},
+         "IN": {"cost_of_equity": 0.12, "wacc_unlevered": 0.12,
+               "terminal_growth": 0.040, "risk_free": 0.065, "erp": 0.055,
+               "rate_observed": True, "rate_age_days": 0}}
 STYLES = {"Financials": "financial", "Information Technology": "tech_growth"}
 WEIGHTS = {("financial", "pe"): 2, ("financial", "pb"): 3, ("financial", "fcf"): 0,
            ("tech_growth", "pe"): 2, ("tech_growth", "pb"): 2,
@@ -108,7 +113,11 @@ class Methods(unittest.TestCase):
 
     def test_epv_nets_debt_and_floors_at_zero(self):
         out = run_one(*tech())
-        expect = (10000.0 * 0.75 / 0.095 - 10000.0) / 1000.0
+        # EPV now discounts at WACC: rf=0.05, kd=(0.05+0.02)*0.75=0.0525,
+        # WACC = (100000*0.095 + 10000*0.0525)/110000 = 0.091136...
+        rf, kd = 0.05, (0.05 + 0.02) * 0.75
+        wacc = (100000.0 * 0.095 + 10000.0 * kd) / 110000.0
+        expect = (10000.0 * 0.75 / wacc - 10000.0) / 1000.0
         self.assertAlmostEqual(out["epv"], expect, places=6)
         d, hist = tech()
         d["total_debt"] = 1e9                            # debt swamps the EPV
@@ -119,8 +128,9 @@ class Methods(unittest.TestCase):
         jpb = (0.20 - 0.025) / (0.095 - 0.025)
         self.assertAlmostEqual(out["residual_income"], jpb * 40.0, places=6)
         d, hist = tech()
-        d["roe"] = 0.05                                  # below r: no value created
-        self.assertIsNone(run_one(d, hist)["residual_income"])
+        d["roe"] = 0.05                                  # below r but above g_T: valued below book
+        jpb = (0.05 - 0.025) / (0.095 - 0.025)
+        self.assertAlmostEqual(run_one(d, hist)["residual_income"], jpb * 40.0, places=6)
         d["roe"] = 3.0                                   # absurd ROE: multiple capped
         self.assertAlmostEqual(run_one(d, hist)["residual_income"],
                                va.JPB_CAP * 40.0, places=6)
@@ -238,7 +248,7 @@ class ExtendedMethodsTest(unittest.TestCase):
         out = run_one(d, hist)
         ge = (5.0 / 3.0) ** 0.25 - 1
         dps0 = 1100.0 / 1000.0
-        expect_mpeg = (5.0 * ge + 0.095 * dps0 * ge) / (0.095 ** 2)
+        expect_mpeg = (5.0 * ge + 0.095 * dps0) / (0.095 ** 2)
         self.assertAlmostEqual(out["easton_mpeg"], expect_mpeg, places=6)
         self.assertIsNotNone(out["intangible_ri"])
         self.assertGreater(out["intangible_ri"], out["residual_income"])

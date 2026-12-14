@@ -54,27 +54,96 @@ def vec_literal(v):
     return "[" + ",".join(f"{x:.6g}" for x in v) + "]"
 
 
-def embed_pending(conn, embedder=embed, batch=48, pause=35.0, max_batches=60):
-    done = 0
+class EmbedStopped(RuntimeError):
+    """The gateway stopped answering part-way. `.done` = headlines embedded (and committed) before that."""
+
+    def __init__(self, msg, done):
+        super().__init__(msg)
+        self.done = done
+
+
+def rate_limited(exc):
+    """Pure. True for the gateway's own rpm limit (worth waiting out), not for a dead or retired model."""
+    m = str(exc)
+    return "RateLimitError" in m or "No deployments available" in m or "429" in m
+
+
+def embed_with_retry(embedder, texts, waits=(65.0, 65.0, 65.0), sleep=time.sleep):
+    """The `embed` group is rpm-limited at the gateway (2/min, 2026-11-26): a backlog run hit the limit on
+    its third batch and gave up with most of the backlog left. Wait out a rate limit; raise anything else."""
+    for w in waits:
+        try:
+            return embedder(texts)
+        except RuntimeError as exc:
+            if not rate_limited(exc):
+                raise
+            print(f"rate-limited, waiting {w:g}s", flush=True)
+            sleep(w)
+    return embedder(texts)
+
+
+def rejected(exc):
+    """Pure. True when the provider refused the *input text* (NVIDIA answers 422 "input rejected by content
+    safety screening"). Waiting does not help and the model is fine: the headline has to be left out."""
+    m = str(exc)
+    return "content safety" in m or "Error code: 422" in m
+
+
+def embed_skipping_rejected(embedder, texts, pause=0.0, sleep=time.sleep):
+    """-> (model or None, [vector or None per text]). One refused headline used to fail its whole batch of
+    48, and because the batch is always the oldest pending rows, every later run hit the same batch and
+    embedded nothing (2026-11-26). Halve a refused batch until the refused headline is alone, and return
+    None for it."""
+    try:
+        return embed_with_retry(embedder, texts, sleep=sleep)
+    except RuntimeError as exc:
+        if not rejected(exc):
+            raise
+    if len(texts) == 1:
+        return None, [None]
+    mid = len(texts) // 2
+    sleep(pause)
+    m1, v1 = embed_skipping_rejected(embedder, texts[:mid], pause, sleep)
+    sleep(pause)
+    m2, v2 = embed_skipping_rejected(embedder, texts[mid:], pause, sleep)
+    return m1 or m2, v1 + v2
+
+
+def embed_pending(conn, embedder=embed, batch=48, pause=35.0, max_batches=60, sleep=time.sleep, reembed_from=""):
+    """Embed headlines that have no vector yet. `reembed_from` = a retired model's name: its rows are
+    replaced too (oldest first), so story grouping and search see them again after a model change
+    (2026-11-26: both NVIDIA embedding models were retired; vectors of different models never compare).
+    A replaced row loses its story_id and is regrouped among the new model's rows.
+    A headline the provider refuses is left as it was and not asked again in this run."""
+    done, skip = 0, []
     for i in range(max_batches):
         with conn.cursor() as cur:
             cur.execute("SELECT r.id, r.ts, r.headline FROM raw_headlines r "
                         "LEFT JOIN headline_embeddings e ON e.headline_id = r.id "
-                        "WHERE e.headline_id IS NULL AND r.ts >= now() - interval '400 days' "
-                        "ORDER BY r.ts LIMIT %s", (batch,))
+                        "WHERE (e.headline_id IS NULL OR e.model = %s) AND r.ts >= now() - interval '400 days' "
+                        "AND r.id <> ALL(%s) ORDER BY r.ts LIMIT %s", (reembed_from or "(none)", skip, batch))
             rows = cur.fetchall()
         if not rows:
             break
         if i:
-            time.sleep(pause)
-        model, vecs = embedder([h[:1000] for _id, _ts, h in rows])
+            sleep(pause)
+        try:
+            model, vecs = embed_skipping_rejected(embedder, [h[:1000] for _id, _ts, h in rows], pause, sleep)
+        except RuntimeError as exc:
+            raise EmbedStopped(str(exc), done) from exc
+        refused = [hid for (hid, _ts, _h), v in zip(rows, vecs) if v is None]
+        if refused:
+            skip.extend(refused)
+            print(f"refused by provider content screening, left out: headline ids {refused}", flush=True)
         with conn.transaction():
             with conn.cursor() as cur:
                 for (hid, ts, _h), v in zip(rows, vecs):
+                    if v is None:
+                        continue
                     cur.execute("DELETE FROM headline_embeddings WHERE headline_id = %s", (hid,))
                     cur.execute("INSERT INTO headline_embeddings (headline_id, ts, model, embedding) "
                                 "VALUES (%s, %s, %s, %s::vector)", (hid, ts, model, vec_literal(v)))
-        done += len(rows)
+        done += len(rows) - len(refused)
         print(f"embedded {done} (model {model})", flush=True)
     return done
 
@@ -106,18 +175,25 @@ def main() -> int:
     try:
         done = embed_pending(conn, batch=int(os.environ.get("BATCH", "48")),
                              pause=float(os.environ.get("PAUSE", "35")),
-                             max_batches=int(os.environ.get("MAX_BATCHES", "60")))
+                             max_batches=int(os.environ.get("MAX_BATCHES", "60")),
+                             reembed_from=os.environ.get("REEMBED_FROM", "").strip())
+        failed = False
     except RuntimeError as exc:
         print(f"EMBED-UNAVAILABLE {str(exc)[:200]}", flush=True)
-        done = 0
+        done = getattr(exc, "done", 0)   # batches before the failure are committed — report them
+        failed = True
     grouped = group_stories(conn, float(os.environ.get("STORY_SIM", "0.86")), int(os.environ.get("STORY_HOURS", "72")))
     with conn.cursor() as cur:
         cur.execute("SELECT count(*), count(DISTINCT story_id) FROM headline_embeddings "
                     "WHERE ts >= now() - interval '1 day'")
         last_day, stories = cur.fetchone()
     conn.close()
-    print(f"NEWS-EMBED-OK embedded={done} grouped={grouped} last_24h={last_day} headlines in {stories} stories", flush=True)
-    return 0
+    # From 2026-11-23 to 11-26 both embedding models were retired upstream and this job printed
+    # "NEWS-EMBED-OK embedded=0" every night, exit 0. A run that could embed nothing is a failure.
+    status, rc = ("NEWS-EMBED-FAIL", 1) if failed and done == 0 else ("NEWS-EMBED-OK", 0)
+    print(f"{status} embedded={done} grouped={grouped} last_24h={last_day} headlines in {stories} stories"
+          + (" (stopped early: gateway unavailable)" if failed else ""), flush=True)
+    return rc
 
 
 if __name__ == "__main__":

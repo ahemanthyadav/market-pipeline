@@ -4,7 +4,7 @@
 > cluster, validated, documented". This is the wrapper; the copy-paste depth
 > lives in the ops manual (§6 image cycle, §7 health checklist, §8 recovery)
 > and the skills (`cluster-mutation`, `canary-validate`, `commit-and-changelog`).
-> **Last verified: 2026-10-30** (telegram-digest v34 rollout, end to end).
+> **Last verified: 2026-11-19** (marketdata-data v11 + telegram-digest v44 rollout, end to end).
 
 ## 0. What "deploy" means here
 
@@ -57,10 +57,16 @@ from the gitignored `.secrets.env` only inside commands that consume it.
    source after the §8 prune incident — never skip it).
 6. **Distribute only where the workload can schedule**: pinned images
    (telegram, marketview → pi1) go to that node only; TX2-tainted images skip
-   distribution; unpinned CronJobs go to pi1/pi2/pi3. `getfile.py` →
-   `putfile.py` → `k3s ctr -n k8s.io images import`. pi1/pi3 imports block
-   1–2 min (fine); **pi2 imports run detached or they wedge the session**.
-   Verify with `ctr images ls | grep <tag>` before applying anything.
+   distribution; unpinned CronJobs go to **pi1, pi2 and pi3** (the Orins are
+   tainted `gpu=orin:NoSchedule` and take no market-data images — verify the
+   taints with `kubectl get nodes -o jsonpath=…spec.taints` before trusting
+   this list; a node that can schedule the job but lacks the image fails with
+   `ErrImageNeverPull`). `getfile.py` → `putfile.py` (into the **home
+   directory**, never `/tmp`: on the Pis `/tmp` is a 453 MB RAM tmpfs — ops
+   manual §6) → `k3s ctr -n k8s.io images import`. Imports take 1–2 min and
+   push the node's load to ~6: run them detached (`nohup` + a done-marker) on
+   every Pi, **always on pi2**. Verify with `ctr images ls | grep <tag>` before
+   applying anything.
 7. **Clean up**: delete the home-dir tarball copies and the build dir on the
    TX2, and the tarball from each node after import (the archive copy stays).
 
@@ -73,6 +79,10 @@ kubectl -n market-data get cronjob <name> -o jsonpath='{.spec.jobTemplate.spec.t
 
 - **A sed'd yaml is not a deploy** — jsonpath the live object before believing
   anything.
+- **Files can mix CronJobs and one-shot backfill Jobs** (`*/backfill-job.yaml`,
+  `history/jobs.yaml`, `stock-screener/backfills.yaml`). After an image bump, apply
+  only the `kind: CronJob` documents; applying a backfill Job launches it. The
+  2026-11-15 v9 rollout extracted only the CronJob documents that use the data image (twenty-one) with a small yaml filter.
 - CronJobs: `kubectl create job <name>-validate --from=cronjob/<name>`,
   poll-capture the logs (failed pods vanish in ~1 min), check the script's
   OK-marker, then **trust the database, not the exit code** (row counts /

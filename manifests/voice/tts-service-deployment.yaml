@@ -16,16 +16,17 @@ spec:
         app: tts-service
     spec:
       restartPolicy: Always
+      nodeName: orin1
       nodeSelector:
-        hardware: orin
+        hardware: orin-cpu
       tolerations:
-        - key: hardware
+        - key: gpu
           operator: Equal
           value: orin
           effect: NoSchedule
       containers:
         - name: tts
-          image: local/tts-service:v1
+          image: local/tts-service:v2
           imagePullPolicy: Never
           ports:
             - containerPort: 8001
@@ -36,6 +37,24 @@ spec:
             limits:
               memory: "1Gi"
               cpu: "1"
+          env:
+            # Optional shared token: once the Secret `voice-api-token` (key `token`) exists,
+            # /transcribe and /speak require `Authorization: Bearer <token>`. Until then the
+            # services are open to in-cluster callers (ClusterIP only). Owner-run, see
+            # docs/pending-tasks.md.
+            - name: VOICE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: voice-api-token
+                  key: token
+                  optional: true
+            - name: PIPER_MODEL
+              value: "en_US-lessac-medium.onnx"
+            - name: PIPER_VOICE_DIR
+              value: "/root/.local/share/piper/voices"
+          volumeMounts:
+            - name: piper-voices
+              mountPath: /root/.local/share/piper/voices
           livenessProbe:
             httpGet:
               path: /healthz
@@ -48,6 +67,10 @@ spec:
               port: 8001
             initialDelaySeconds: 10
             periodSeconds: 5
+      volumes:
+        - name: piper-voices
+          hostPath:
+            path: /root/.local/share/piper/voices
 
 ---
 apiVersion: v1

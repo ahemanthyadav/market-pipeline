@@ -204,9 +204,19 @@ def phantom_bar(volume, close, prev_close):
 def write_symbol(conn, symbol, df, job):
     """Atomic per-symbol write + job_state cursor. Returns rows written."""
     written = 0
-    prev_close = None
     with conn.transaction():
         with conn.cursor() as cur:
+            # Seed from the DB so the OLDEST bar of the window is phantom-checked too
+            # (with prev_close=None a holiday carry-forward landing first in the 5-day
+            # window was stored). Bounded lookback: house rule 9.
+            prev_close = None
+            if len(df):
+                start = trade_ts(df.index[0])
+                cur.execute("SELECT close FROM stock_prices WHERE symbol=%s AND ts < %s "
+                            "AND ts >= %s::timestamptz - interval '45 days' "
+                            "ORDER BY ts DESC LIMIT 1", (symbol, start, start))
+                row = cur.fetchone()
+                prev_close = float(row[0]) if row and row[0] is not None else None
             for ts, bar in df.iterrows():
                 if pd.isna(bar.get("Close")):
                     continue
@@ -328,6 +338,9 @@ def main() -> int:
             print(f"WARN {sym} {label} failed: {exc}", flush=True)
             return None
 
+    na_close_retry = []   # symbols whose latest fetched bar had NaN Close (Yahoo
+                          # sometimes serves an empty close for Indian symbols;
+                          # an individual re-fetch often settles it within the run)
     if mode == "max":
         for n, sym in enumerate(symbols, 1):
             try:
@@ -358,8 +371,12 @@ def main() -> int:
             frames = data if len(chunk) > 1 else {chunk[0]: data}
             for sym in chunk:
                 try:
-                    df = frames[sym].dropna(subset=["Close"]) \
-                        if frames[sym] is not None else None
+                    original = frames[sym]
+                    if original is not None and not original.empty \
+                            and pd.isna(original["Close"].iloc[-1]):
+                        na_close_retry.append(sym)
+                    df = original.dropna(subset=["Close"]) \
+                        if original is not None else None
                     if df is None or df.empty:
                         print(f"WARN no data {sym}", flush=True)
                         failed += 1
@@ -409,14 +426,41 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001
                 print(f"WARN split resync {sym} ({desc}) failed: {exc}", flush=True)
             time.sleep(0.8)
+    # Yahoo sometimes serves Close = NaN for Indian symbols on the newest bar
+    # (seen ~40% of NSE names on 2026-11-25/26). Retry those individually — an
+    # individual Ticker request often settles where the batch download returned
+    # an empty close. Idempotent: write_symbol DELETE+INSERTs per (symbol, ts).
+    retry_ok = 0
+    if mode == "daily" and na_close_retry:
+        print(f"RETRY {len(na_close_retry)} symbols with NaN latest close",
+              flush=True)
+        for sym in na_close_retry:
+            try:
+                time.sleep(1)
+                df = yf.Ticker(sym).history(period="2d", interval="1d",
+                                            auto_adjust=False)
+                if df is not None and not df.empty:
+                    df = df.dropna(subset=["Close"])
+                    if not df.empty:
+                        rows, conn = write_resilient(conn, sym, df,
+                                                     "stock_prices_retry")
+                        retry_ok += rows
+                        print(f"RETRY-OK {sym} rows={rows}", flush=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"WARN retry {sym} failed: {exc}", flush=True)
+        if retry_ok:
+            total_rows += retry_ok
+
     if mode == "max" and done + failed >= len(symbols):
         with conn.cursor() as cur:
             cur.execute("UPDATE job_state SET last_key=NULL WHERE job_name=%s", (job,))
     conn.close()
     print(f"PRICES-OK mode={mode} fetched={done} warn={failed} rows={total_rows} "
-          f"splits_resynced={resynced} anomalies={n_anom} adj_updated={n_adj}", flush=True)
+          f"splits_resynced={resynced} anomalies={n_anom} adj_updated={n_adj} "
+          f"na_close_retried={retry_ok}", flush=True)
     return 0 if done else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from mdjob import run_main   # one job_runs row per execution; never fails the job
+    sys.exit(run_main("stock-prices", main))

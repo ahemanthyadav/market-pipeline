@@ -9,6 +9,7 @@ metadata:
   namespace: market-data
 spec:
   schedule: "20 23 * * *"
+  timeZone: America/Los_Angeles   # explicit since 2026-11-19: without it the schedule follows the control plane's clock (UTC on the N100), which fetched Asian markets pre-open and lost a day
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3
@@ -24,7 +25,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fetcher
-              image: local/marketdata-data:v8
+              image: local/marketdata-data:v12
               imagePullPolicy: Never
               command: ["python", "rates-fetcher.py"]
               env:

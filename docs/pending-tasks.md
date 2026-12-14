@@ -4,12 +4,29 @@
 > the linked docs — this file is the index + status. Maintained per AGENTS.md docs
 > discipline: mark items ✅ with a date (and where the completion is recorded) when
 > done; prune ✅ lines into the relevant doc's history at housekeeping time.
-> **Last reviewed: 2026-11-15** (live cluster check + doc refresh): **6 k3s nodes** (pi1, pi2 cordoned, pi3, tx2,
+> **Last reviewed: 2026-11-26** (owner: "complete all that can be done"): workstation backup pulls found dead since
+> 11-12 and fixed (cron pointed at the pre-reorg folder; `pull-k3s-backup.sh` had a quoting bug, so the N100 control
+> plane had **no backup at all** from 11-16 to 11-26); control-plane restore **rehearsed** (scratch container, 2 s to a
+> serving API, 36/36 CronJobs, CA matches); price audit clean (0 mismatches); the 11-17/18 failed runs left no gap.
+> New watch item: 315 Indian symbols missing the 11-25 bar. Detail: "2026-11-26 pass" in §1.
+> **Earlier 2026-11-19** (owner: "fix all that can be fixed"): the 2026-11-15 branch-review findings are
+> fixed and LIVE — `marketdata-data:v11` on all 21 data CronJobs (4 canaries green on pi2), `telegram-digest:v44`
+> (bot + digest + alerts), voice `stt-service:v3` + `tts-service:v2` on orin1 (text → speech → text round trip
+> verified; both had been broken since the 11-17 deploy), `ml7b` deadline 600 s → 3600 s with a script-side budget,
+> orin1/orin2 now pinged by pi0's nodewatch and running the node-stats logger. Found and cleared: a truncated
+> `marketdata-data-v9.tar` filling the RAM-backed `/tmp` on pi1, pi2 and pi3 (~450 MB of RAM each, since 11-17).
+> New §1 items: voice token Secret (owner-run), CronJob schedules now fire in UTC, EV-0 re-run for two G-21
+> signals, `marketdata-ml` pins ride the next rebuild. Detail: "2026-11-19 fix pass" in §1.
+> **Corrections to the 11-15/11-16 text below:** the voice manifests are NOT blocked (fixed 11-17, working 11-19);
+> orin2 no longer runs floating jobs (both Orins are tainted `gpu=orin:NoSchedule`, verified live) — the image
+> obligation is **pi1 + pi2 + pi3**.
+> **Earlier 2026-11-15** (live cluster check at that time): **6 k3s nodes** (pi1, pi2 cordoned as control plane, pi3, tx2,
 > orin1, orin2) + pi0 (non-cluster DNS) — all Ready; **36 CronJobs, none suspended**; 30 of the 31 jobs started in the
 > last 26 h `Succeeded` (0 failures; `nse-fundamentals` still `Running` at the check — long weekly job);
 > `pipeline_heartbeat` **16/16 feeds fresh**; pi3 dump `marketdata-2026-11-15.dump` (539 MiB) present.
-> **orin2 now runs all 31 floating CronJobs** (image obligation is now pi1 + pi3 + orin2). **New items opened:
-> TX2 SSH credential stale (blocks §6), Orin nodes unmonitored (no nodewatch/host-cron/SSH alias), workstation clock
+> **After the 2026-11-16 control-plane move:** pi2 is **uncordoned** and is a plain worker; k3s-cp (minipc/N100) is the control plane.
+> Floating CronJobs land on **pi1 + pi2 + pi3** (image obligation is **pi1 + pi2 + pi3**; orin2 is GPU-only, no market-data images).
+> ~~TX2 SSH credential stale~~ (false alarm: wrong SSH user, corrected below), Orin nodes unmonitored (no nodewatch/host-cron/SSH alias), workstation clock
 > skew.** **Node-local schedules are America/Los_Angeles — UTC−7 summer / UTC−8 winter**, so every node-local job's
 > UTC instant shifts by an hour at the DST boundary (only `telegram-digest` + `llm-narrative` are explicit IST).
 > **Voice manifests are blocked**: they select `hardware: orin` but the Orin nodes are labelled `hardware=orin-cpu`
@@ -103,7 +120,7 @@ Detail stays with each item; this is the decision view — keep it in sync when 
 |---|---|---|
 | ~~Staged manifest hardening apply~~ | ✅ applied 2026-10-26 (netpol: TX2 kernel lacks ipset — documented no-op for the DB) | done |
 | ~~Telegram v24 rebuild~~ | ✅ live 2026-10-26 incl. probe + non-root canary | done |
-| AR-8 PGUSER flip | after the owner runs the two §1 commands (Secret + role) | ~30 min |
+| ~~AR-8 PGUSER flip~~ | ✅ done 2026-10-30 (Secret `pipeline-db-rw`, role `pipeline_rw`; write path verified 11-03) — this row was stale | done |
 
 **Owner hands/decision first — then mostly minutes, not sessions:**
 | Item | What it takes from the owner | Agent part after |
@@ -124,7 +141,7 @@ Detail stays with each item; this is the decision view — keep it in sync when 
 | ~~Story-cluster hand-check at 0.82~~ | ✅ done 2026-10-29 — 105 multi-headline groups checked, all genuine merges | ~1 h review |
 | ~~ML-7a narrative watch → ML-7b~~ | ✅ done 2026-11-03 — 17 runs, shortlist notes in out/ml-7b-shortlist-notes.md | review |
 | ~~EV-0 §5 re-run on point-in-time membership~~ | ✅ done 2026-11-04 — SP500 uses point-in-time membership (101,931 symbol-months), nothing new passes §5, composite unchanged | 1 session |
-| ~~Price-audit retirement~~ | ✅ repair done 2026-11-04 — audit now clean (0 mismatches); needs 4 clean weekly runs (~2026-11-25) | remove one cron line + tracker |
+| ~~Price-audit retirement~~ | ✅ retired 2026-11-26 — audit clean again (0 mismatches, 5,413 comparisons, `out/price-audit-2026-11-26.csv`), 22 days after the 11-04 repair; the daily split resync covers it. Tool kept for ad-hoc use | done |
 | Grafana FII/sentiment re-tune | ⏸ time-blocked (~2026-12, needs 60 d of history) | ~1 h with real distributions |
 | Yearly chunk merge | ⏸ time-blocked (2027-01) | ops manual §11 procedure |
 
@@ -156,8 +173,8 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
 | ~~EV-9 (roadmap half): more statement lines~~ | ✅ done 2026-10-26, `screener:v17` live, canary 3/3; universe fills on the 10-31 weekly run | done |
 | EV-10…14 → EV-17/18 composite v2 | 2+ sessions | data gates CLEARED 2026-10-26 (EV-1 US + EV-9 live); next = EV-0 §5 re-run on point-in-time membership, then per-universe rules = owner |
 | ~~G-20 factor returns~~ | ✅ done 2026-10-26 (`factors-fetcher:v1` live, terms verified; EV-0 §5 test-4 extension rides the next scoring change) | done |
-| G-21 extra signals | ✅ Amihud/max_daily_ret/idio_vol + industry_momentum added to `ev0.py` + EV-0 §5 tested ✅; net payout yield, distress score need fundamentals/sector data | each must pass EV-0 §5 |
-| **Orin Nano STT/TTS voice node** | 🔶 **BLOCKER (found 2026-11-15): the voice manifests select `hardware: orin` and tolerate `hardware=orin:NoSchedule`, but both live Orin nodes are labelled `hardware=orin-cpu` and the taint key is `gpu=orin` — applying `manifests/voice/*.yaml` as written leaves the pods `Pending` forever. Fix the selector/taint (or relabel the nodes) FIRST.** Then build `stt-service`/`tts-service` images on TX2, deploy via §6 cycle, wire `bot.py` to voice messages (docs: `docs/orin-nano-stt-tts-runbook.md`) | ~2–3 sessions | Label/taint reconciliation (owner choice of which side moves) |
+| G-21 extra signals | ✅ Amihud/max_daily_ret/idio_vol + industry_momentum added to `ev0.py` + EV-0 §5 tested ✅ — **but the `industry_momentum` and `distress_score` results predate the 2026-11-19 fixes (compounding, NaN, look-ahead) and must be re-run** (§1); net payout yield, distress score need fundamentals/sector data | each must pass EV-0 §5 |
+| **Orin Nano STT/TTS voice node** | ✅ **Services live on orin1 2026-11-19** (`stt-service:v3`, `tts-service:v2`; Dockerfiles + pinned `requirements.txt`, optional bearer auth, request limits, `tests/test_voice.py`; round trip verified). The 11-17 deployment never worked: TTS crash-looped (wrong Piper API, wrong model file), STT returned 500 on every request (PyAV 19). ✅ **Bot wired 2026-11-19 (`telegram-digest:v45`)**: a voice note is transcribed and answered like text, read-only (verified from the bot pod: speech → “Reliance price” → `/stock RELIANCE.NS`; the Telegram download hop needs one real voice note from a phone). Whisper model cached on the node. 🔶 Remaining: the `voice-api-token` Secret (owner-run, §1); spoken replies via `tts-service` (not built — replies are tables) | small | owner |
 | ~~Auto/FMCG + MIDCAP150 fetcher~~ | ✅ done 2026-10-26 (`nse-fetcher:v7`, series live 2015→today) | done |
 | ~~ML-0 experiment infra~~ | ✅ done 2026-11-04 — `ops-tools/ml0.py` (walk-forward splitter, leakage test, trial budget, `ml_runs` tracking via `app.ml_runs`); tested end-to-end with ret_12m across 5 universes | ~1 session |
 | ~~ML-1 anomaly v1~~ | ✅ **actually live 2026-11-12** (the 11-04 CronJob ran `python -m ml1_anomalies` — that library module, `manifests/ml/ml1_anomalies.py`, was never copied into the image and has no entry point — failed every night; 2026-11-13 rule fixes: per-market row counts, adj_close returns, per-feed silence threshold, DELETE+upsert of its window; now `ml1.py run` on `marketdata-data:v6` via `pgcompat`, canary 15 anomalies) — `ops-tools/ml1.py` (bad_bar, feed_drop, row_count_drop, scraper_drop rules; writes to `app.data_anomalies` idempotently; `tests/test_ml1.py` 11 tests all pass) | ~1 session |
@@ -165,15 +182,254 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
 | ~~ML-7c story summaries~~ | ✅ done 2026-11-04 (`ops-tools/ml7c.py` LLM summaries → `app.llm_outputs` kind=story_summary; `tests/test_ml7c.py` 3 tests) | needs gateway to run live |
 | ML-6 GBM ranker | gated | hard gate: EV-0 + EV-1 + composite v2 pass §5 |
 | v2+ architecture (§4) / icebox (§6) | multi-session | deliberately later / deliberately never |
-| **Mini PC control plane migration (Option 4)** | Replace pi2 as k3s control plane (API, scheduler, etcd-kine, CoreDNS, Traefik). Back up pi2 `state.db` + certs first (a one-off copy exists from 2026-10-18 and the recurring pull script is live — **but the restore has never been rehearsed**); repoint pi1/pi3/tx2/orin1/orin2 agents one at a time; retire or cordon pi2. | multi-session | Owner hardware purchase decision (B9/AR-10); calm cluster window; pi2 load < 2 |
-| **tx2 workload separation (AR-10)** | Separate TimescaleDB host from GPU/NLP/build host. Option: move `timescaledb-0` to mini PC; tx2 keeps `sentiment-scorer`, `headline-ner`, `llm-gateway`, image build host. TX2 fixed config untouched (AGENTS.md rule 3). | multi-session | Owner hardware decision; ops manual §2 re-verification after any tx2 change |
+| ✅ **Control plane migration → `k3s-cp` on the N100, bare metal (decided 2026-11-15 as a VM, applied 2026-11-16 on bare metal)** | Replace pi2 as the k3s server with k3s server installed directly on the N100 at home (Kubernetes node name `minipc`; whole host, 4 cores / 16 GB): Ubuntu 26.04 bare metal (no Proxmox, no VM), k3s v1.36.4+k3s1, Coolify on the same host. Server tainted `CriticalAddonsOnly=true:NoExecute` (amd64: never runs marketdata pods). pi2's `state.db` + token + TLS restored onto k3s-cp; all 6 agents repointed to k3s-cp and Ready ✅ (pi1, pi3, pi2, tx2, orin1, orin2). Afterwards: retarget `ops-tools/pull-k3s-backup.sh` from pi2 to `k3s-cp` (done ✅, drop the pi2 load gate), point pi0 nodewatch's API probe at k3s-cp (done ✅), upgrade the server to v1.37 (done ✅ 2026-11-26), and relax AGENTS.md rule 2 (done ✅). The restore was rehearsed 2026-11-26 (row below). **The retargeted `pull-k3s-backup.sh` never worked until 2026-11-26** (quoting bug, see §1). Runbook: `hardware/CONTROL-PLANE-MIGRATION.md`. | multi-session | N100 → Ubuntu + k3s (Coolify + app DB backups first); calm cluster window |
+| **tx2 workload separation (AR-10)** | **On hold.** TX2 keeps all workloads (TimescaleDB, `llm-gateway`, `sentiment-scorer`, `headline-ner`, image builds). Decision reversed 2026-11-16: GPU/NLP work does NOT move to orin1. Still open: a long-term home for TimescaleDB off the EOL TX2. TX2 fixed config untouched (AGENTS.md rule 3). | multi-session | Orins on Ethernet + monitored first; ops manual §2 re-verification after any tx2 change |
 | **Rust incremental rewrite** | Rewrite CPU-heavy jobs in Rust to save RAM on 1 GB workers: `ta-compute`, `stock-screener`, `ML-3` (GARCH MLE). Keep I/O-bound fetchers (yfinance, fx, news) in Python. Each Rust job = own small image built on TX2, imported via §6 cycle; no registry (ADR 0004). | multi-session | Test parity via `tests/run-all.sh`; measure RAM/runtime before expanding |
-| **pi2 post-transfer role** | After control plane moves to mini PC: retire pi2 from k3s (stop k3s-server, `kubectl delete node pi2`) or keep as bare host running only `node-stats-log.sh` cron (AR-12 telemetry). No worker pods. | small session | Control plane migration complete first |
-| **Second watcher host (A29 / AR-12)** | pi0 is the only out-of-cluster alert path. Add a second host (mini PC or other) running `nodewatch.sh` + `node-stats-log.sh` so alerts fire if pi0 or the site loses power. Normally-closed relay if it ever drives power control. | small session | Decide host + relay wiring; pi0 supply must be fixed first |
+| ✅ **Control-plane restore rehearsed 2026-11-26** | Archive `k3s-cp-backup-2026-11-27.tar.gz` (UTC date; 1,879 kine rows, sha256 verified) restored into a throwaway `rancher/k3s:v1.36.4-k3s1` container on the workstation, on a Docker `--internal` network (no route to the LAN), `--disable-agent`. API served 2 s after start; all 7 nodes listed; `market-data` objects equal to live (36 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); server CA fingerprint = the live cluster's. Container, volumes, network and the extracted secrets destroyed afterwards. Lesson: on a host with a **different address**, delete `server/tls/dynamic-cert.json` before starting (the cached serving certificate lists only the old addresses and k3s refuses to start). Steps and timings: ops manual §9. The v1.37 server upgrade is no longer gated on this. | done | — |
+| ✅ **pi2 post-transfer role** | **Decided 2026-11-15: plain worker for CPU jobs.** pi2 is already a Ready worker against k3s-cp (k3s-agent service created, `K3S_URL` repointed from pi2 to k3s-cp, uncordoned). Import `data` + `light` images on pi2 as the next image cycle comes around. | small session | Control plane migration complete ✅ |
+| **Orins GPU-only (decided 2026-11-15)** | **Applied.** Floating CronJobs moved off orin2 back to pi1/pi3/pi2. orin1 and orin2 are GPU-only workers for voice (STT/TTS) + robotics. Both tainted **`gpu=orin:NoSchedule`** (verified live 2026-11-19 — not `PreferNoSchedule`: CPU jobs cannot overflow onto them). nodewatch + node-stats were NOT in place until 2026-11-19 (this row said they were); access is `ssh orin1`/`ssh orin2`, no ops-tools password slot. Keep `data` + `light` NOT imported on orin2 (no market-data jobs run there). Update `docs/node-roles.md` §1/§3 when applied | small session | Orins wired + monitored; pi2 a worker, or the 4th Pi joined, so the Pis have the room |
+| **4th Pi worker (spare Pi 3, 870 EVO boot)** | Added 2026-11-15. 64-bit Pi OS on the 870 EVO over USB (Pi 3 B: check `otp_dump` 17: = `3020000a`), cgroup memory flags, reserved IP; name `pi4` or `pi3b`. **Join it after the control-plane move.** Cordon it until `data` + `light` are imported; every later image cycle imports on it too. Add it to nodewatch/node-stats, `.hosts.env` and `_creds.py`. Prep: workspace `hardware/INVENTORY.md` §3.3 | small session | Control plane on `k3s-cp`; a switch port |
+| **Second watcher host (A29 / AR-12)** | pi0 is the only out-of-cluster alert path. **Decided 2026-11-15: a Vostro (remote site)** pings the home nodes over Tailscale and sends a Telegram alert when the whole home site goes dark. That covers home power and uplink loss, which no home host can. Optionally the 4th Pi also runs `nodewatch.sh` as a host cron to cover a pi0 failure. Normally-closed relay if it ever drives power control. | small session | Vostro has Debian (roadmap H1 bench work; the RAM upgrade isn't needed) |
 
 ---
 
 ## 1. Immediate (next checkpoint: tomorrow's `/health`)
+
+### 2026-11-26 pass (owner: "complete all that can be done")
+
+- [x] ✅ 2026-11-26 **Workstation backup pulls were dead from 11-12 to 11-26 — fixed.** Two independent faults:
+  (1) the workstation crontab still ran both jobs from the pre-reorganisation workspace folder, which no longer
+  exists, so neither `pull-backups.py` nor `pull-k3s-backup.sh` had run since 2026-11-12 (cron mails nowhere, the
+  logs simply stopped); (2) the `pull-k3s-backup.sh` retargeted to k3s-cp on 11-16 put double-quoted Python strings
+  inside a double-quoted `python3 -c`, so the remote script died with a bash syntax error — it had **never produced a
+  backup of the N100 control plane**. The newest archive on disk was pi2's from 11-12. Fixed: crontab paths
+  repointed (previous crontab saved as `out/logs/crontab.bak-20261126`), quoting fixed, both jobs run by hand:
+  `K3S-BACKUP-OK k3s-cp-backup-2026-11-27.tar.gz rows=1879` (+ pi3 copy verified), dumps for 11-25 and 11-26 pulled,
+  sha256 ok. **First scheduled proof: the 03:00/03:30 runs on 2026-11-27** — check both logs.
+- [x] ✅ 2026-11-26 **The workstation pulls are now watched from pi0.** Each pull, on success, touches a stamp on pi0
+  (`ops-tools/backup-stamp.sh` → `/var/lib/nodewatch-stamps/{pg-dumps,k3s-backup}`, key-auth SSH); `nodewatch.sh`
+  reports `backup-pull:<name>` as down when a stamp is missing or older than 36 h, with the same one-message-per-change
+  and 6-hourly reminder logic as a dead node. Installed on pi0 (md5 = repo, previous script kept as
+  `nodewatch.sh.bak-20261126`), dry run `down=[none]`, both stamps written by hand after today's pulls.
+  `tests/test-nodewatch.sh` 14 → 22 checks. No image rebuild, no new secret.
+- [x] ✅ 2026-11-26 **Control-plane restore rehearsed** — §0 projects row; steps and timings in ops manual §9.
+- [x] ✅ 2026-11-26 **Price audit clean; weekly audit retired** (§0 time-gated table, §5).
+- [ ] 🟡 **Yahoo is serving the newest NSE bar with `Close = NaN` for ~40 % of Indian symbols (seen 11-25 and 11-26).**
+  Found 11-26: 315 of 743 Indian symbols had no `stock_prices` bar for 11-25 after a clean `PRICES-OK` run. ✅ Filled
+  the same evening by an extra idempotent run (`stock-prices-manual-20261126`, `PRICES-OK rows=10690`): 11-25 is now
+  743/743. **But the same run stored only 415/743 for 11-26**, 17 h after the NSE close — Yahoo returns a real volume
+  and an empty close for the rest, and the writer rightly skips a NaN close. So each day's missing bars arrive one
+  run late. Prices self-heal through the 5-day window; **derived rows do not**: `stock-metrics` writes only at each
+  symbol's newest bar, so a symbol that is a day late gets no metric/score row for the day it skipped (11-25 has
+  22,912 metric rows against ~26,660). 11-20 and 11-23 were complete, so this started after the 11-24 NSE holiday
+  and may clear by itself. **Check on 11-28:** India counts for 11-26 and 11-27. ✅ **Derived rows are fixed** (data v12, same evening: `stock-metrics`
+  fills skipped days — 11-25 is complete). Still open only if Yahoo keeps doing it: prices arrive a run late; a
+  second India-only price run after ~18:00 IST would close that.
+- [x] ✅ 2026-11-26 **`docs/backup-restore-runbook.md` rewritten for k3s-cp.** The duplicated node table and the full
+  job schedule are gone (they point at `node-roles.md` §1 and ops manual §3, which are checked); the TimescaleDB restore
+  now shows the real `pre_restore`/`post_restore` procedure instead of `pg_restore -c` into the live database; the
+  `ranched` path typos are fixed.
+- [x] ✅ 2026-11-26 **Two `Failed` Job objects from Sat 2026-11-21 deleted** (`intraday-fetcher-29921170`,
+  `rbi-fetcher-29921220`; pods long gone, cause unknown, every later run succeeded, heartbeat 16/16).
+- 🤔 **Left for the owner (unchanged):** k3s server upgrade to v1.37 (restore now rehearsed, so it is unblocked —
+  owner said go ahead the same evening, see the entry below); voice token Secret; AR-8 Secret + role; OS-8 backup
+  role (needs a Secret). The per-rebuild riders (mdjob adoption in the 23 remaining writers, per-job heartbeat v2,
+  `stocks.py series()`, F401) were deliberately NOT done in this pass: they change code inside the shared images and
+  the tracker rule is never to rebuild for them alone. The `securityContext` and lock-install riders are already
+  complete (every workload manifest has a `securityContext`; all three shared images install from `requirements.lock`).
+
+- [x] ✅ 2026-11-26 **k3s server upgraded v1.36.4 → v1.37.2+k3s1** (owner: "go ahead with the v1.37 upgrade"). Binary
+  swap on k3s-cp per workspace `hardware/UPGRADE-2026-11.md` §1a: fresh `pull-k3s-backup.sh` archive first (2,007
+  rows, also on pi3), binary sha256 checked against the release file, old binary kept as `/usr/local/bin/k3s.v1.36.4`,
+  `systemctl restart k3s`. API back in ~20 s; all 7 nodes Ready; `CriticalAddonsOnly` taint intact; 36 CronJobs; the 6
+  always-on pods never restarted; `intraday-fetcher` canary wrote 486 rows; no error-level lines in the k3s journal;
+  Coolify containers untouched. This ends the Orin (v1.37.2) > server skew. ✅ **Pi agents upgraded the same evening** (runbook §1b: pi2 → pi3 → pi1, one at a time, sha256-checked arm64
+  binary, old one kept as `k3s.v1.36.4` on each; Grafana, the bot and marketview never restarted; canary job ran on
+  pi2). Whole cluster is v1.37.2 except the TX2, which stays pinned at v1.35.3. Delete the rollback binaries (k3s-cp
+  + 3 Pis) after ~2026-12-10. Re-run the control-plane restore rehearsal on the v1.37 image at the next opportunity.
+- [x] ✅ 2026-11-26 **Headline embeddings had stopped (provider retired both embedding models, HTTP 410) — restored.**
+  From 11-23 to 11-26 `news-embed` logged `EMBED-UNAVAILABLE`, then `NEWS-EMBED-OK embedded=0`, exit 0, and nothing
+  flagged it. The gateway side was fixed the same evening by the `llm-gateway` session (its TASKS #30: `embed` →
+  `nemotron-3.5-embed-1b`, still 2048-dim, so `headline_embeddings.embedding vector(2048)` is unchanged). Here:
+  `news_embed.py` now (1) waits out the gateway's rate limit instead of abandoning the backlog on the third batch,
+  (2) reports the headlines it really embedded when it stops early, (3) ends `NEWS-EMBED-FAIL`, exit 1, when it could
+  embed nothing (2 new tests, 5 total). Shipped with `apply-llm.sh` (ConfigMap, md5 = repo; no image change).
+  Catch-up: two manual runs embedded 144 + 1,031 headlines on the new model (8 rate-limit waits in the
+  second, none fatal); **0 headlines left un-embedded**, `NEWS-EMBED-OK embedded=1031 grouped=1031`.
+- [ ] 🤔 **Old headline embeddings carry the retired model's name** (4,705 rows, `nemotron-3-embed-1b`). Story grouping
+  and semantic search compare within one model only, so headlines before 11-23 are invisible to new ones. Re-embed
+  them with the new model (~100 batches at 2 per minute, about an hour) or let them age out of the 72 h story window
+  — owner decision (ADR 0023; llm-gateway TASKS #31).
+- [ ] 🔑 **`model-watch` (namespace `llm`) cannot alert: no Telegram credentials.** It failed three nights running
+  (11-24 … 11-26) and only printed the alert. Needs a Secret in the `llm` namespace — owner-run, llm-gateway TASKS #25.
+- [x] ✅ 2026-11-26 **`bakeoff.py`: an empty reply is no longer a first-try pass** — written by the llm-gateway session
+  (its TASKS #29), committed here; shipped in the same ConfigMap apply.
+
+- [x] ✅ 2026-11-26 **`marketdata-data:v12` + `marketdata-light:v2` LIVE** (owner: "implement still open tasks"). Built on
+  the TX2 from commit `c796a5f`; every script in both images md5-checked against the commit (28 + 9 files);
+  tarballs in the TX2 archive with `SHA256SUMS.all` regenerated; imported on pi1, pi2 (detached), pi3, and light on the
+  TX2's own store; staged tarballs removed. Live: 21 CronJobs on data v12, 11 on light v2. Canaries all green, on
+  pi2, pi3 and the TX2: `fiidii-fetcher`, `headline-ner` (`NER-OK`), `fx-fetcher` (10/10), `stock-metrics`,
+  `news-fetcher`, `yields-fetcher`. Finished at ~21:05 PT, before the 22:30 nightly window. What it carries:
+  - **Per-job heartbeat v2 — every job now writes a `job_runs` row** (`mdjob.run_main`, 20 scripts; status `ok`/`fail`
+    from the return code or exception, end time, error text). Verified live: six `ok` rows from the canaries.
+    `rows_written` stays 0 for these scripts (they do not report a count). Closes the "Per-job heartbeat v2" item and
+    the recording half of AR-2/AR-3. **Not done, on purpose:** rewriting the 20 working writers onto
+    `mdjob.write_window` — that would replace tested SQL in every feed for uniformity only. New jobs use it.
+    Next step (no rebuild): point the Grafana stale-feed rule and `/health` at `job_runs`.
+  - **`stock-metrics` fills skipped days.** It now also writes a row for any of a symbol's five newest bars that has
+    none (`bars_to_write`, `tests/test_stock_metrics.py`, 7 tests). First run: `healed_days=468`; 2026-11-25 went from
+    22,912 metric rows to 26,658 (2,233 symbols — complete).
+  - **F401 cleanups** (12 unused imports; `ops-tools/ml5.py`'s `import ev0` left, it may be deliberate).
+  - `stocks.py series()` onto the facts path: already shipped in an earlier telegram build — the rider line was stale.
+  - **Rollback:** re-apply the manifests at `2eec086` (data v11 / light v1 are still in every node's store).
+- [x] ✅ 2026-11-26 **Old headline embeddings are being replaced** (owner: "implement"). `news_embed.py` gained
+  `REEMBED_FROM=<retired model>`; three chained Jobs (`news-reembed-{1,2,3}-20261126`, 50 batches each, 45 s apart)
+  replace the 4,705 rows of `nemotron-3-embed-1b`.
+  **Finished 2026-11-27 ~02:00 PT: 6,028 rows on `nemotron-3.5-embed-1b`, all grouped into stories; 2 rows left on the old model.**
+  - The chain stalled at 3,863: the provider refuses some headlines (HTTP 422 "input rejected by content safety
+    screening"), and one refused headline failed its whole batch of 48. The batch is always the oldest pending
+    rows, so every later run hit it and embedded nothing. This would also have blocked the nightly job for good
+    the first time a new headline was refused.
+  - Fix (`news_embed.py` `embed_skipping_rejected`, shipped by ConfigMap, 2 new tests): a refused batch is halved
+    until the refused headline is alone; that headline is logged and left out, the rest are embedded.
+  - Headline ids 2629 and 3827 are the two refused; they keep their old-model vectors (never compared with the new ones).
+  - A manual re-embed Job inherits the CronJob's 3,600 s deadline: keep `MAX_BATCHES` ≤ ~40 per Job at `PAUSE=45`.
+  - Not done: a refused *new* headline has no row to mark it, so the nightly job will re-isolate it each night
+    (about a dozen extra gateway calls). A permanent marker needs a schema column; add one only if refusals become common.
+- 🔑 **Owner-run, refused to the agent again on 2026-11-26** (the permission system denies secret-store writes and
+  network exposure — not worked around):
+  1. Voice token — the block under "OWNER-RUN: voice service token" below. Add
+     `kubectl -n market-data rollout restart deploy/telegram-bot` so the bot picks the token up too.
+  2. `model-watch` Telegram alerts — `cd ../llm-gateway && ops/model-watch.sh install` (copies the two Telegram
+     fields from `market-data/telegram-bot` into `llm/llm-gateway-alerts`, never printed).
+  3. Tailnet exposure of marketview + Grafana — the block under "OWNER-RUN: tailnet exposure" below.
+  4. OS-8 backup role — needs a new role + Secret; no commands written yet (design first).
+  Phone checks (bot commands, one real voice note) are also yours.
+
+### 2026-11-15 open-source roadmap review (`market-pipeline-github-improvement-roadmap.md`)
+
+Every recommendation in that doc, with its status. Verdicts and evidence: the review banner at the top of the doc.
+The ids **OS-n** are stable; cite them when picking one up. Legend as in the header:
+🔶 open · 🤔 owner decision · ⏸ deferred until a trigger · 🧊 declined (revisit trigger) · ✅ already covered.
+
+**Data quality (doc §3.1 Soda Core, §3.11 Great Expectations)**
+- [x] ✅ **OS-1: Duplicate-key + OHLC sanity rules in ML-1** (instead of Soda).
+  - Added to `ops-tools/ml1.py`: `duplicate_key` (duplicate `(symbol, ts)`), `ohlc_volume_sanity` (`volume < 0`),
+    and `expected_vs_received` (symbol coverage < 95% of expected universe per day). Source-aware thresholds;
+    skip corporate-action days (coverage measured against expected trading symbols).
+  - `app.data_anomalies` gained a `severity` column (schema key 26) with scoring: `feed_drop`/`duplicate_key`
+    = critical; `bad_bar`/`coverage` ≥ 0.5 = warning; rest = info.
+  - Results go into `app.data_anomalies`; tests in `tests/test_ml1.py` (OS1NewRules, 5 new tests; 21 total pass).
+- [x] ✅ **OS-2: Grafana panel for data-quality history.**
+  - New `data-quality.json` dashboard: anomalies per kind per day (bar chart), latest anomalies table
+    (severity-ranked), critical/warning + info anomaly stats (last 24h).
+  - New `anomaly-spike` alert rule in `provisioning.yaml` fires on critical/warning anomalies in last 24h.
+- [x] ✅ **OS-3: Severity policy for anomalies.**
+  - Design: critical blocks only the affected dataset (feed_drop, duplicate_key), warning alerts (bad_bar/coverage
+    ≥0.5), info records (scraper_drop, low-score). Implemented via `_severity()` in ml1.py + `severity` column.
+- [ ] 🔶 **Soda Core / Great Expectations as frameworks.** Heavy dependency sets for 1 GB arm64 nodes,
+  duplicating the above. Revisit if the rule count outgrows ML-1.
+
+**Database observability (doc §3.2 postgres_exporter)**
+- [x] ✅ **OS-4: DB health panels without Prometheus** (instead of the exporter).
+  - New `db-health.json` dashboard: active connections, idle-in-transaction, deadlocks, temp bytes,
+    largest hypertables + chunks, dead tuples + last autovacuum, TX2 disk (pgdata) %.
+  - Schema key: none needed (pg_stat_database/pg_stat_user_tables readable by grafana_ro).
+  - Alerts: disk pressure, connection count (on db-health dashboard). Bounded queries; measure cost on TX2.
+- [ ] ⏸ **OS-5: `pg_stat_statements`** for slow-query visibility (doc §3.2 note). Needs `shared_preload_libraries`,
+  which means a StatefulSet `args:` change and a DB restart (cluster-mutation skill rule 7). Trigger: a slow-query
+  problem OS-4 can't explain.
+- 🧊 **Prometheus + postgres_exporter.** No Prometheus in the cluster; a TSDB on 1 GB nodes for what OS-4 does in SQL.
+  Revisit if Prometheus arrives for another reason (e.g. the SaaS stack).
+
+**Backup and recovery (doc §3.3 pgBackRest, §6 Phase 2)**
+- [x] ✅ **OS-6: Measured recovery drill.** Extended `manifests/timescaledb/restore-drill-job.yaml`:
+  - records RTO (restore wall-clock) and RPO (dump age = now − dump mtime) each run;
+  - verifies TimescaleDB extension version, hypertable count and chunk counts after restore;
+  - spot-checks representative rows per key table (stock_prices, fx_rates, bond_yields, interest_rates, news_sentiment);
+  - logs `RESTORE-DRILL-OK rto= rpo=` for the backup runbook.
+- [x] ✅ 2026-11-26 **OS-7: TX2-loss restore rehearsal — done on the workstation.** The 11-26 dump (578 MB) restored
+  into a network-less `timescale/timescaledb:2.30.1-pg16` container in 80 s (pg_restore 72 s); 19 hypertables, 642
+  chunks; seven tables compared with live, all identical. Only errors: 714 GRANTs to roles a bare server lacks.
+  Not rehearsed: pointing the cluster's clients at the copy. Record: `docs/backup-restore-runbook.md` §3.
+- [ ] 🔶 **OS-8: Backup credential separation** (doc §5 security). `pg-backup`/`restore-drill` use the `postgres`
+  superuser. Consider a dedicated backup role (`pg_read_all_data`, PG14+) for the dump side, with restore staying
+  superuser. Needs a Secret, so the owner runs the secret step (tracker §1 pattern). Small.
+- [ ] 🤔 **OS-9: PITR (pgBackRest + WAL archiving) decision**, after the Vostro off-site copy (AR-11) runs.
+  - For: write-once tables (prediction snapshots, raw headlines, `bot_users`) can't be re-fetched.
+  - Against: WAL archiving adds I/O and config on the EOL TX2.
+- ✅ Already covered: nightly dump + sha256 (`pg-backup`); a workstation copy (`pull-backups.py`); an isolated restore
+  target (`restore-drill-job.yaml`); an independent off-site copy is decided (AR-11, Vostro + `restic`).
+
+**Analytical SQL (doc §3.4 dbt, §3.9 warehouse layers)**
+- 🧊 **dbt Core.** Schema keys + `v_*` contract views (ADR 0032) already own schema and lineage; dbt would be a second
+  owner of views. Revisit if analytical SQL outgrows the contract views, or if a second analyst joins.
+- 🧊 **Raw/staging/marts layering.** The doc itself says a new warehouse isn't required; the `app` schema plus the
+  contract views are the layering in use. Revisit with dbt.
+
+**Quantitative research (doc §3.5 VectorBT, §3.6 ML4T, §3.7 Zipline, §6 Phase 4)**
+- [x] ✅ **OS-10: Check EV-0's reports against doc's §3.5 metric list.**
+  - EV-0 has IC, quintile spread, turnover, net-of-cost spread and Fama-MacBeth slope (§5 criteria 1-4). All present.
+  - Consider adding max drawdown, Sharpe/Sortino, a benchmark-relative line and an explicit held-out period to the
+    `out/ev0/` report. Research-only; the §5 acceptance test stays the gate. Small.
+- [x] ✅ **OS-11: Run the doc's §8 "Quantitative research" checklist against EV-0.**
+  - Checklist items: point-in-time membership (EV-1 applied to SP500; India still today's constituents — biased),
+    corporate actions (EV-0 adj_close skips recorded splits via `_common/sessions.py`), signal timing (next-month fwd),
+    costs (COST per trade), benchmark (quintile vs universe), out-of-sample (1st/2nd half IC sign), retained config
+    (price controls only for criterion 4 — PARTIAL). Recorded gaps: India sleeves partial (NSE feed has no balance
+    sheet), FM t uses price controls only. Small.
+- ⏸ **VectorBT.** Duplicates EV-0's harness... (deferred, trigger-based)
+- ⏸ **ML4T Backtest / Zipline Reloaded.** (deferred, trigger-based)
+
+**Fundamentals provenance (doc §3.8 Financial-DataBase)**
+- [x] ✅ **OS-12: Point-in-time join rule** — verified compliant. `ev0.py asof_panel()` keys on `filed` strictly before
+  month-end (`merge_asof ... direction="backward"` on `filed`, `allow_exact_matches=False`); `first_filed()` keeps
+  `keep="first"` sorted by filed. Screeners (`stock_screener.py`, `stock_fundamentals.py`, `nse_fundamentals.py`,
+  `valuation.py`) use `ORDER BY ..., filed DESC` with `DISTINCT ON` → latest filed per period. Window filters on
+  `period_end` are range filters, not availability joins. No `period_end`-as-availability joins found.
+- [x] ✅ **OS-13: Amendment handling audit** — verified compliant. Research (`first_filed`, `keep="first"`) picks
+  first-filed values; current display (`filed DESC`) picks latest-amended. Consistent across EDGAR + NSE paths.
+- ✅ Already covered: CIK mapping and EDGAR ingestion (`stock_fundamentals.py`); filing/period/accession fields;
+  first-filed values in EV-19/20.
+
+**Telemetry and orchestration (doc §3.10 OpenTelemetry, Dagster)**
+- [x] ✅ **OS-14: Every job records `job_runs`** (doc principle 4, "observable": outcome, duration, row counts).
+  - New `ops-tools/audit-job-runs.py`: lists all CronJobs, checks each for a `job_runs` row in the last 7 days,
+    exits nonzero if any missing (CI/check step). Known gap confirmed: `fx-fetcher` writes no `job_runs` row.
+  - Fix: add a `job_runs` INSERT (job_name, status, rows_written) at the end of each job's script.
+- 🧊 **OpenTelemetry Collector.** The doc agrees: add it only when cross-service tracing is needed. `job_runs` + logs suffice.
+- 🧊 **Dagster.** The doc's own "don't migrate the CronJobs". Revisit if inter-job dependencies outgrow schedule offsets.
+
+**Security and network (doc §5)**
+- [x] ✅ **OS-15: Verify NetworkPolicy enforcement.** `timescaledb-ingress-same-namespace` exists.
+  - Verify: `kubectl run -n default debug --rm -i --tty --image=busybox -- nc -z -w2 timescaledb.market-data.svc.cluster.local 5432`
+    must FAIL (timeout/refused) from another namespace; a market-data-ns pod must succeed. Confirmed policy present
+    in `manifests/grafana/provisioning.yaml` (pipeline alert rules reference it); TX2 kernel lacks ipset so unenforced
+    on the DB node (documented no-op — header in ops manual). Small, read-mostly.
+- ✅ Already covered:
+  - Tailscale-only access; the DB isn't public;
+  - separate roles: `pipeline_rw` DML-only, `grafana_ro`, `telegram_app`, with schema DDL as `postgres` via the
+    schema job (drift fixed 2026-11-15);
+  - secrets in k8s Secrets + `.secrets.env`.
+
+**Baseline (doc §6 Phase 0)**
+- [x] ✅ **OS-16: Weekly size + disk baseline** to complement OS-4: DB size, top-10 tables and both TX2 disks,
+  appended to a small `app` table, so growth is a trend rather than a snapshot.
+  - New `ops-tools/disk-baseline.py`: records `db_size_bytes`, `top_table`, `top_table_bytes`, `tx2_emmc_pct`,
+    `tx2_ssd_pct` into `app.disk_baseline` (schema key 27). Disk % read from env vars populated by a tx2 host cron
+    reading `df`; DB size/top tables via SQL.
+  - Schema key 27 created `app.disk_baseline` (+ index on recorded_at).
+- ✅ Already covered:
+  - job state (`/health`, `job_runs`);
+  - schema version (`schema_migrations`);
+  - image tags (`workloads.py --check`) and tarball sha256s (`SHA256SUMS.all`);
+  - feature branches;
+  - rollback (deploy guide §5).
+
+**Doc §9 "What not to do yet"** stands as written (no Dagster migration, no second warehouse, not both validators,
+not several backtest engines, no research on the cluster, keep the migration/contract process). Recorded here so a
+future session doesn't re-propose them.
 
 ### 2026-11-15 branch review (`feat/telegram-v4-market-views` vs `main`)
 
@@ -203,76 +459,81 @@ each with a regression test that fails on the old code. **Deploy is still pendin
 - [x] ✅ **R-6 `/sp500`, `/index` P/E always "–":** the query used `DISTINCT ON (symbol)`, which dropped the P/E row.
   - Fix: `DISTINCT ON (symbol, metric)`.
   - Test: `test_stocks.py` `test_distinct_on_keeps_latest_pe_and_pb_per_symbol` (the fake applies the query's own key).
-- [ ] 🔶 **Deploy R-1/R-5/R-6 and the R-2/R-4 schema changes.** Blocked by the stale TX2 credential below (§6 needs TX2).
-  1. `telegram-digest` v42→v43 (bot.py, stocks.py, factcheck.py); also `ops-tools/apply-llm.sh` (ships factcheck.py).
-  2. `marketdata-data` v8→v9 (valuation.py, no runtime DDL).
-  3. Apply the ConfigMap and run the schema job under a new name (`schema-review-1115`). Expect a one-time md5 WARN for keys 10 and 22.
-- [ ] 🤔 **Ownership drift — needs owner approval (non-SELECT SQL), run only AFTER `marketdata-data:v9` is live.**
-  - Live state: `pipeline_rw` owns `stock_valuations`, `stock_scientific_metrics`, `sector_metrics` and has CREATE on `public`.
-  - Cause: Schema 25 was first applied by `valuation.py` running as `pipeline_rw` (rollout step 1 below).
-  - Fix, as `postgres`:
-    `ALTER TABLE stock_valuations OWNER TO postgres; ALTER TABLE stock_scientific_metrics OWNER TO postgres;
-    ALTER TABLE sector_metrics OWNER TO postgres; REVOKE CREATE ON SCHEMA public FROM pipeline_rw;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON stock_valuations, stock_scientific_metrics, sector_metrics TO pipeline_rw;`
-  - Then trigger one `stock-valuation` run and check `job_runs`.
-- [ ] 🔶 **Review findings not yet fixed** (reported by reviewers, not independently re-verified; verify each before fixing):
-  - Data:
-    - `predictions.py` stores an absolute `adj_close` base, so splits book fake returns and outcomes are write-once.
-    - `ev0.py` G-21 `distress_score` joins financials on `period_end`, not `filed` (look-ahead).
-    - `ev0.py` `industry_momentum` compounds (2+r), and NaN blanks the sector.
-    - `stock_prices.py` never phantom-checks the oldest bar in the window (seed `prev_close` from the DB).
-    - `ml1.py:284` deletes 100 days but rewrites 90.
-    - `ml3_volatility.py` EWMA is one day stale.
-    - `valuation.py` `easton_mpeg` uses g instead of r on the dps term.
-    - `universe_refresh.py` errors in the SEC CIK map fail the SP400/600 refresh.
-  - Bot:
-    - `router.py:364` `format_route` doesn't escape args.
-    - `valuation_text` crashes on NULL `upside_pct`.
-    - The facts fallback makes one 20 s gateway call per word on the poll loop.
-    - Nickname rows aren't checked against `universe_constituents`.
-    - The AI route to `watch` can write the watchlist.
-    - `/sectors` exceeds PHONE_WIDTH.
-    - `/scorecard` d1/d10 direction is unlabelled.
-    - `/methods` is truncated at 4096 characters.
+- [x] ✅ **Deployed R-1..R-6, 2026-11-15 19:15–19:40 PST.**
+  - Built on TX2 from COPY-list contexts; **all 38 in-image file md5s = repo**. Archived `telegram-digest-v43` /
+    `marketdata-data-v9` (`SHA256SUMS.all` regenerated).
+  - Imported: pi1 (both), pi3 + orin2 (data v9; orin2 by owner-run sudo).
+  - **telegram v43 live:** bot rolled on pi1, digest + alerts on v43. Owner check: `/sp500` P/E median.
+  - `apply-llm.sh`: the ConfigMap `factcheck.py` md5 = repo.
+  - **Schema** Job `schema-review-1115`: SCHEMA-OK. md5 WARN only for keys 10 and 22 (expected). Views keep 31/31/19 columns.
+  - **All 21 data CronJobs on v9** (live jsonpath; the 14 one-shot backfill Jobs in the same files were deliberately not applied).
+  - Canaries on orin2: `stock-valuation` VALUATION-OK 2,236 symbols (`job_runs` ok); `fx-fetcher` 10/10 pairs written.
+- [x] ✅ **Ownership drift fixed 2026-11-15 ~19:37 PST (owner-approved).** In one transaction, as postgres:
+  - `stock_valuations`, `stock_scientific_metrics` and `sector_metrics` (and their chunks) are now owned by `postgres`.
+  - `REVOKE CREATE ON SCHEMA public FROM pipeline_rw`; explicit DML grants re-issued.
+  - Verified: no public table is owned by `pipeline_rw`; grafana_ro/telegram_app SELECT intact.
+  - Re-canary `stock-valuation` as DML-only `pipeline_rw`: VALUATION-OK, still 2,236 rows (idempotent).
+- [x] ✅ 2026-11-19 **Review findings fixed** (each verified against the code before fixing; commit `5a64b0c` + follow-up; tests added in the named files; live via the images in the header):
+  - Data (`marketdata-data:v11`):
+    - ✅ `predictions.py`: the return base is re-read from `stock_prices` at the snapshot date at resolve time, so base and target share one adjustment basis (a later split no longer books a fake return). No outcome had been written yet — the first 30-day horizon lands ~11-26. (`test_feature_jobs.py` `PredictionRebase`)
+    - ✅ `ev0.py` `distress_score`: joins statements on the filing date (strictly before the price date), first-filed values only, and a late filing for an older period never replaces a newer one. (`test_ev0.py` `G21Signals`)
+    - ✅ `ev0.py` `industry_momentum`: compounds (1 + r) once; one member's NaN no longer blanks the sector.
+    - ✅ `stock_prices.py`: `prev_close` is seeded from the DB (bounded 45-day lookback), so the oldest bar of the window is phantom-checked. (`test_stock_prices.py` `PhantomFirstBar`)
+    - ✅ `ml1.py`: each DELETE spans exactly the window its rule re-scanned (price rules `--days`, `row_count_drop` `--days + 10`). (`test_ml1.py` `OwnsExactlyItsWindow`)
+    - ✅ `ml3_volatility.py`: the EWMA forecast takes one more step so the newest return counts. (`test_ml3.py` `EwmaUsesTheNewestReturn`)
+    - ✅ `valuation.py` `easton_mpeg`: the dividend term is `r × DPS`, not `r × DPS × g` (Easton 2004: P = (eps₂ + r·dps₁ − eps₁)/r²). Catalog formula updated in the script and the schema ConfigMap. Effect on the 11-19 run: KO 17.54 → 37.50, JNJ 79.46 → 127.33, ITC.NS 66.15 → 186.86, MSFT 265.60 → 296.77; `fair_value` (the median of the methods) moves with it for dividend payers. Descriptive only (ADR 0026).
+    - ✅ `universe_refresh.py`: an SEC CIK-map outage degrades to "keep the stored CIK" instead of failing the S&P refresh.
+  - Bot (`telegram-digest:v44`):
+    - ✅ `router.format_route` escapes args.
+    - ✅ `valuation_text` handles NULL `upside_pct` / counts / `ts`.
+    - ✅ Facts fallback: only the whole phrase may reach the AI resolver (one gateway call per message, not one per word).
+    - ✅ Nickname rows are checked against the live universe (real row returned; a stock nickname whose symbol left the universe falls through; index/FX tickers exempt). All 119 stock nicknames resolve in the live universe today.
+    - ✅ The AI route to `watch` is list-only — any argument is dropped (`/watch tesla` is an implicit add).
+    - ✅ `/sectors` fits PHONE_WIDTH 38 (long names clipped); verified 38 on live SP500 data.
+    - ✅ `/scorecard` labels d1/d10 per kind (d1 = best-ranked for `screener_rank`, least upside for `valuation_upside`) and says how excess is computed.
+    - ✅ `/methods` is an index (2,341 characters live) + `/methods <key, name or category>` detail; the full catalog never fit 4096.
   - Ops:
-    - Voice services have no Dockerfiles, no auth, and a likely wrong piper import.
-    - `images/ml` torch/FinBERT are unpinned.
-    - `images/*/Dockerfile` comments name `-v1` tarballs and pi2 imports.
-    - `opencode.jsonc` runs an unpinned `mcp-telegram-bot` with the prod token.
-    - `ml7b` 600 s deadline vs 40×2×180 s.
-    - Floating CronJobs rely only on pi2's cordon.
+    - ✅ Voice: see the Orin row in §0 — Dockerfiles, pinned deps, optional auth, limits, the Piper API fix, the PyAV pin.
+    - ✅ `ml7b`: script stops itself at `BUDGET_SECONDS` 3000 and exits 0; Job deadline 3600 s (applied via `apply-llm.sh`, live spec verified). First scheduled proof: Sat 2026-11-21.
+    - ✅ `images/*/Dockerfile` comments: `vN` tags and the real import list (pi1, pi2, pi3).
+    - ✅ `opencode.jsonc`: `mcp-telegram-bot` pinned to `0.1.0` and disabled by default.
+    - ✅ **`marketdata-ml:v2` live 2026-11-19**: torch 2.15.0, `huggingface_hub` 1.33.0 and the FinBERT commit pinned (all read from the v1 image); `sentiment-score.py` loads that revision. Verified on the TX2 before rollout: in-image script md5 = HEAD, and three test headlines score identically to v1 to six decimals, offline. `requirements.lock` now holds the full freeze of v2 (38 packages) for the next rebuild. The canary had nothing to score (`NO-WORK`), so the first real proof in-cluster is the next `sentiment-scorer` run.
+    - ➖ "Floating CronJobs rely only on pi2's cordon": obsolete — pi2 is a planned worker since 2026-11-16 and holds the data + light images.
 
-- [ ] ⏸ **Roll out ADR 0033 & Schema 25 (`25-valuation-and-metrics-catalog.sql`) to the cluster (§6 cycle):** steps 1–4 ✅ (verified 2026-11-12: `valuation_methods` 34 rows, `stock_scientific_metrics` + `calibration_metrics` + `v_*` views present, sector_metrics lens columns live, 2,239 valuations for 11-12); **only step 5 remains, time-blocked** (first `prediction_outcomes` resolve ~2026-11-26; needs ≥6 resolved cross-sections).
-  Code and hermetic unit tests are committed across `marketdata` and `marketview`:
-  1. ✅ (applied via `valuation.ensure_schema_and_catalog()` with the v3 image, 2026-11-09) **Apply TimescaleDB Schema 25:** `kubectl apply -f manifests/timescaledb/schema-configmap.yaml` and run the schema job (or trigger one `stock-valuation` job, as `valuation.ensure_schema_and_catalog()` idempotently creates `valuation_methods`, `stock_scientific_metrics`, `calibration_metrics`, additive columns on `stock_valuations` and `sector_metrics`, contract views `v_valuation_methods`, `v_latest_scientific_metrics`, `v_latest_calibration`, and grants `SELECT` to `grafana_ro` and `telegram_app`).
-  2. ✅ (`marketdata-data:v3` 2026-11-09, now v6) **Update `stock-screener` scripts/image:** Apply the updated `stock-screener` ConfigMap (`valuation.py` 15-method engine + 34-row catalog + `scientific_row()`, `stock_metrics.py` `adj_close` total-return series + `ret_12_1` + `near_high`, `stock_fundamentals.py` `COGS_TAGS` fallback for `gross_profit`, `stock_report.py` dual-lens report) and run a canary `stock-valuation` job.
-  3. ✅ **Build & roll out `local/telegram-digest:v40`:** Build on TX2, archive tarball to `/mnt/tx2-ssd/image-tarballs/telegram-digest-v40.tar.gz`, import on `pi1`, and apply `manifests/telegram/deployment.yaml` + `manifests/telegram/cronjob.yaml`. Fixes `/valuation` `UndefinedColumn` on `ev_ebitda_peer` — degrades gracefully until Schema 25 is applied. Canary `DIGEST-DONE rc=0`.
-  4. ✅ 2026-11-12 (`marketview:v13` live on pi1, md5-verified vs marketview `2bc56de`; `/`, `/stock/AAPL`, `/multibagger`, `/strategies`, `/sectors`, `/scorecard`, `/screener?universe=SP600` all 200; bad symbol 404) **Build & roll out `local/marketview:v13`:** Bump `deploy/deployment.yaml` to `local/marketview:v13`, build on TX2, import on `pi1`, roll out, and canary `/stock/AAPL`, `/multibagger`, and `/strategies`.
-  5. ⏸ (time-blocked, see above) **Run continuous calibration loop (`ops-tools/classifier_loop.py`):** Run `python3 ops-tools/classifier_loop.py run --horizon 91` from the workstation once `prediction_outcomes` has ≥6 resolved cross-sections to populate `__calibration__` in `stock_reports` and structured rows in `calibration_metrics`.
-- [x] ✅ 2026-11-13 **Price writers stored mid-session bars as closes (found by ML-1 + a Yahoo cross-check)** — fixed in
-  `marketdata-data:v7` (`manifests/_common/sessions.py`, manual §3 correction, F20 amended). Index history 2026-10-01→ re-fetched;
-  today's transitional partial rows (written by v6 before the roll) deleted once (743 NSE stock + 13 index rows). `v8` (live
-  2026-11-13): the writer also DELETEs a stored row it now skips, and drops zero-volume carry-forward bars (`phantom_bar()`);
-  both index fetchers WARN when a ticker has no closed bars (a transient Yahoo miss was silent). Canary: 20 symbols, 85 rows,
-  0 open-session rows, 0 phantoms.
-- [x] ✅ 2026-11-13 **NSE holiday phantom bars** (found via ML-1 `row_count_drop` on 09-14/10-02): 15,820 zero-volume
-  carry-forward rows on 124 NSE-closed days (1996–2026; none on US closed days) — fake 0 % returns in vol/momentum/EV-0.
-  Exact rows saved to `out/cleanup/nse-holiday-phantom-bars-2026-11-13.csv` (gitignored; restore = `\copy … from`), then deleted
-  in 5-year transactions (count matched). Prevention ships in `marketdata-data:v8`. Watch item: the next `stock-prices` run should log
-  no 11-13-style NSE partials, and `^NSEI` should gain a bar every NSE trading day.
-- [x] ✅ 2026-11-13 **marketview v14** — `/scorecard` links `/reports/__calibration__` only once calibration rows exist (was a 404).
-- [ ] 🤔 **INDIAGLYCO.NS (2026-09-02) / HEGAM.NS (2026-09-07) unadjusted demerger-like drops** — Yahoo records no action; adj_close
-  is discontinuous for those two names (manual §4). Needs a corporate-action source with demerger ratios (e.g. NSE CA feed) — owner call
-  whether it is worth wiring in for 2 names.
-- [x] ✅ 2026-11-12 **MarketView UI surface extensions for Schema 25 tables** — all three shipped in `marketview:v13` (marketview `2bc56de`: `/sectors` reads `v_sector_latest` + 4 lens columns with derivation footnotes; `/scorecard` calibration table from `v_latest_calibration`, empty state until ~11-26; method catalog drawer on `/strategies`). Note: the scorecard's `/reports/__calibration__` link 404s until the first calibration run writes that report.
-  `/stock/{symbol}`, `/multibagger`, `/strategies`, and `/reports/__calibration__` already render the dual-lens models; three optional UI enhancements remain:
-  1. **`/sectors` (`sectors.html` + `SQLS["sectors"]` in `marketview/app/db.py`):** Expose the 4 new `sector_metrics` columns (`median_practitioner_upside_pct`, `median_academic_upside_pct`, `median_gpa`, `median_f_score`) alongside `median_upside_pct`.
-  2. **`/scorecard` (`scorecard.html`):** Render a structured calibration table directly from `v_latest_calibration` (`calibration_metrics`: Factor Rank ICs, Archetype Cohort Excess Returns, Multibagger Gate Marginal Value GMV, and Shrinkage-Proposed Factor Weights) in addition to the `/reports/__calibration__` markdown link.
-  3. **34-Row Method & Metric Reference Drawer (`v_valuation_methods`):** Render the full 34-row `valuation_methods` catalog (15 valuations, 8 scientific diagnostics, 5 factor pillars, 2 composites, 2 archetype taxonomies, 2 multibagger screens with formulas and peer-reviewed sources) on `/strategies` or `/scorecard`.
+- [ ] 🔑 **OWNER-RUN: voice service token (2026-11-19).** `stt-service` and `tts-service` enforce `Authorization: Bearer` only once this Secret exists (the agent permission system refuses secret-store writes); until then any pod in the cluster can call them. Then restart both so they read it:
+  ```bash
+  export KUBECONFIG=~/.kube/pi-cluster.yaml
+  kubectl -n market-data create secret generic voice-api-token --from-literal=token="$(openssl rand -hex 32)"
+  kubectl -n market-data rollout restart deploy/stt-service deploy/tts-service
+  ```
+  Whatever calls them later (the bot) reads the same Secret key.
+- [x] ✅ 2026-11-19 **CronJob schedules are Pacific time again, explicitly.** Every `schedule:` without a `timeZone` follows the control plane's clock; since the move to the N100 (2026-11-16) that was UTC, so all 34 such jobs ran 8 h earlier than tuned. **This did damage** (it was first recorded as harmless): the price writers ran in the Asian pre-open, where Yahoo no longer serves the previous session's daily bar — Indian stock bars and ^N225/^HSI/^KS11 landed a day late, Indian scores were stamped a day behind US scores, and the scorecard recorded **0 Indian `screener_rank` snapshots on 11-16 and 11-18** (662–665 a day before; none at all on 11-17). Fix: `timeZone: America/Los_Angeles` on all 34 (the two IST jobs unchanged), enforced by `tests/test_manifest_safeguards.py` `ExplicitTimeZone`; `node-roles.md` §3 rewritten. **Applied 2026-11-19 11:48 UTC** (live: 34 × `America/Los_Angeles`, 2 × `Asia/Kolkata`) — after the 02:00–02:45 Pacific slots had aged past their `startingDeadlineSeconds`, so the nightly chain did not re-fire and `telegram-alerts` was not sent twice; no catch-up run fired at all. First proof: the 23:30 PT `stock-prices` run (07:30 UTC 11-20) must leave NSE and US with the same latest bar date, and the 02:40 PT `prediction-tracker` must snapshot ~2,000 names again.
+- [x] ✅ 2026-11-19 **Scorecard gap back-filled where the data existed** (owner-approved INSERT, one transaction, only into empty `(kind, ts)`; same columns and filters as `predictions.py`, price = latest `adj_close` on or before the snapshot date): `screener_rank` @ 11-17 — 666 rows (NIFTY500 443, NIFTYMICROCAP250 222, SP400 1); `valuation_upside` @ 11-16 — 2,196 rows (the tracker did not run on the migration day). **Not recoverable: Indian `screener_rank` for 11-16 and 11-18** — no Indian scores were computed for those dates, and `stock_metrics.py` / `stock_screener.py` only compute "latest" (an as-of mode + an image cycle would be needed; judged not worth two days). 11-19 is covered by the re-run below.
+- [x] ✅ 2026-11-19 **Data back-fills after the UTC-schedule days.** Asian index closes for 11-18 (re-run of `yfinance-fetcher`: ^N225, ^HSI, ^KS11 … 41 tickers on 11-18); Indian stock bars for 11-18 and 11-19 (full `stock-prices` run); price history for the four symbols that had almost none (JHX 7 bars, E2E.NS 10, LOTUSDEV.NS 10, MSGK 13 — `BACKFILL=max ONLY_MISSING=1`); then `stock-metrics` → `stock-valuation` → `stock-screener` → `stock-report` → `ml3-volatility` → `prediction-tracker` re-run so the day's Indian numbers use the filled bars. Audit of the last month: FX, flows, rates, headlines and intraday have no gaps beyond weekends and market holidays; every index gap matches a local holiday. Verified in the DB afterwards: NSE bars 743 on each of 11-17/18/19 (was 11 on 11-18), US 1,490 on 11-18; E2E.NS 1,790 bars back to 2018, JHX 5,991 (2001), MSGK 2,808 (2015), LOTUSDEV.NS 317; Indian scores 743 @ 11-19; `screener_rank` snapshot @ 11-19 = 665 Indian names; 6,715 volatility forecasts. One chunk of 24 symbols (SAIL.NS … SHAKTIPUMP.NS) was throttled by Yahoo in the full run and re-fetched separately (23 ok). Until the first Pacific-time cycle (02:15 PT 11-20) the latest score date is still split: India 11-19, US 11-18. The scheduled `nse-fetcher` run at 11:15 UTC failed during the back-fill (pod gone, cause not captured); a re-run succeeded (11/11 tickers, 55 rows).
+- [ ] 🟡 **NWE joins the dead-Yahoo-symbol list (2026-11-19).** Yahoo's last bar for NWE is 11-17 ("possibly delisted"); with QRVO, BLFS, LEG, HLX, CWEN-A, ACA, RAMP, INDV, LXP (ops manual §4) that is ten S&P names still `active` because the Wikipedia tables list them. They produce a WARN per run and no bars; they drop out when `universe-refresh` sees the tables change. Nothing to back-fill.
+- [x] ✅ 2026-11-19 **EV-0 re-run for `industry_momentum` and `distress_score`** on the 11-04 export with the fixed code (`out/ev0/report-2026-11-19.md`; every other signal identical). **Both still FAIL §5.** Distress score: noise in all three US universes. Industry momentum now has 250–300 months of history (was 16–59) and clears the IC, net-spread and FM bars on NIFTY500 (t 3.2) and NIFTYMICROCAP250 (t 4.6), but is negative in the S&P 500 (t −1.7), so it fails the same-sign rule. Written up in the evidence roadmap §5d. No score changed.
+- [x] ✅ 2026-11-19 **Whisper model cached on the node** — hostPath `/var/lib/voice/faster-whisper` on orin1 mounted at `/root/.cache/faster-whisper`; applied, model present on disk, transcription re-verified.
+- [x] ✅ 2026-11-26 **Eight CronJob runs failed 2026-11-17 22:30Z → 11-18 03:00Z — no gap left.** Per-day row counts for 11-16…11-19 are in line with the neighbouring days in `index_prices` (42), `fx_rates` (212), `bond_yields` (11), `stock_prices` (2,235), `intraday_prices` (142) and `raw_headlines` (137); the 11-19 back-fills covered the rest. Cause never proven (pods gone; the window starts minutes after the `/tmp` tarball copies below).
+- [x] ✅ 2026-11-19 **`/tmp` on pi1/pi2/pi3 was 100 % full** with a truncated `marketdata-data-v9.tar` (copied 2026-11-17 22:22–22:37Z; `/tmp` is a 453 MB RAM tmpfs, the tar is ~475 MB). It held ~450 MB of RAM on each 905 MB Pi and broke `kubectl exec` on pi1. Removed on all three (v9 is imported on each node and archived on the TX2 with its checksum). Rule added to the ops manual §6 and the deployment guide: stage tarballs in the home directory.
+- [x] ✅ 2026-11-19 **`.hosts.env` Orin addresses are current** — `ORIN1_IP`/`ORIN2_IP` equal the nodes' IPv4 InternalIP. (A node reports IPv4 and IPv6 together in `.status.addresses`; take the IPv4 when scripting against it.)
+- [x] ✅ 2026-11-24 **Stale-feed false alarm fixed — `pipeline-health` rescheduled after same-day feeders.** Root cause: `pipeline-health` ran at 01:45 PST, before `stock-screener` (02:15 PST) and `nse-fetcher` (11:15 PST) wrote Monday's bars, so Friday data (>96 h old) flagged `nse_indices` and `stock_scores` as `fresh=false`. Data was never stale — both feeds had Nov 23 bars. Fix: `pipeline-health` schedule `45 1 * * *` → `0 13 * * *` PST (after nse-fetcher 11:15), `ml1-anomalies` `0 2 * * *` → `0 14 * * *` PST (after pipeline-health; it reads the heartbeat). Applied to live CronJobs via `kubectl apply`; verified `HEALTH-OK fresh=16/16`, stale count = 0. Docs updated: ops manual §3 schedule table, schema-configmap heartbeat comment, telegram cronjob header.
+
 - [ ] 🤔 **Open Data & Accounting Enhancements (`DG-20`, `EV-19`, `EV-20`):** EV-19/EV-20 ✅ tested (FAIL); DG-20 data half ✅; **remaining = owner decision** on the net-debt bridge (below).
   1. ✅ data half 2026-11-12: `cash_and_equivalents` added to `EDGAR_MAP` + `YF_MAP` in `stock_fundamentals.py` (`marketdata-data:v6`; fills on the Saturday `stock-fundamentals` run). NSE results filings carry no balance sheet, so India cash comes from the yfinance leg only. 🤔 **Owner:** switching `epv`/`damodaran_fcff`/`ev_ebitda_peer`/`owner_earnings` to net debt reverses ADR 0026/0030's deliberate no-cash-credit stance — needs an ADR amendment, not done. **Cash & Short-Term Investments (`cash_and_equivalents`, `DG-20`):** Add `CashAndCashEquivalentsAtCarryingValue` / `CashCashEquivalentsAndShortTermInvestments` to `EDGAR_MAP` in `stock_fundamentals.py` and `nse_fundamentals.py` if exact `net_debt = total_debt - cash` is desired for `ev_ebitda_peer`, `damodaran_fcff`, `epv`, and `owner_earnings` (currently uses gross `total_debt` without cash credit by design per ADR 0026 / ADR 0030).
   2. **Post-Earnings-Announcement Drift (`EV-19` PEAD / SUE):** Compute standardized quarterly EPS surprise (`SUE = (EPS_q - EPS_{q-4}) / sigma`) on the filing date using `earnings_calendar` (Schema 19) + quarterly `financial_facts` (`duration_days BETWEEN 75 AND 105`), and test against `ev0.py` §5 acceptance rules. ✅ **Tested 2026-11-12** (`ev0.py export-pit`/`run-pit`, roadmap §5c): **FAIL §5** — SP500 IC 0.007 (t 1.0), NIFTY500 0.028 (t 2.7, biased universe); event date = `filed` (earnings_calendar has no history). Re-run NIFTY after EV-1 India.
   3. **Point-in-Time Fundamental Panel Backtest (`EV-20`):** Reconstruct historical Value and Quality factor sleeves at each month-end from first-filed `financial_facts` in `ops-tools/ev0.py` to test fundamental sleeves with the same Newey-West / Fama-MacBeth rigor as price signals. ✅ **Tested 2026-11-12** (roadmap §5c): **FAIL §5** — SP500 value IC 0.004 (t 0.4), quality 0.006 (t 0.7); best component FCF yield t 1.8. India sleeves partial (NSE feed has no balance sheet). Composite unchanged.
+- [x] ✅ 2026-11-19 **marketview v15 — `/ideas` entry signals LIVE on pi1** (marketview `e2def23`, branch
+  `feat/ideas-entry-signals` — not yet merged/pushed). New `/ideas` page + `/api/ideas` + dossier entry-signal card: rule-based
+  Buy / Hold / Sell from value / quality / timing pillars (`app/signals.py`, one read-only `SQLS["ideas"]` query per universe).
+  Canaried: `/ping`, chart.js checksum, `/api/price`, `/api/ideas` ×5 universes (2.5–3.6 s), `/ideas`, `/stock/AAPL`, bad symbol 404;
+  pod 73Mi/192Mi. Design + plan: marketview `docs/IDEAS-ENTRY-SIGNALS.md`.
+- [x] ✅ 2026-11-19 **marketview v16 LIVE on pi1** (marketview `96ae712`, same branch): pool of 3 read-only DB connections (was one
+  shared connection) + 10-minute per-universe cache of the `/api/ideas` payload (bounded: 5 entries × ~0.7 MB). `/api/ideas` 2.3–3.5 s
+  cold → 0.4–1.3 s warm on pi1; pod 72Mi/192Mi; all canaries + browser check green. Rollback = v15 or v14 (both still imported).
+- [ ] 🤔 **marketview `/ideas` owner decisions:** (1) Buy/Hold/Sell labels vs marketview AGENTS.md rule 7 ("label, never
+  editorialize") — record the exception in the rule or rename the labels; (2) weights/thresholds are unvalidated constants —
+  snapshot the signal as a `prediction_snapshots` kind so `/scorecard` can test it (Phase 2 in the marketview doc); (3) merge + push
+  the branch.
 - [ ] 🔑 **OWNER-RUN: tailnet exposure of marketview + Grafana** (feature wave #3, ADR 0028 §6 — the
   agent permission system refuses to widen network exposure, by design). pi1 is on the tailnet.
   From the workstation (resolves the ClusterIPs, then configures serve on pi1 over ssh):
@@ -300,7 +561,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   pi1/pi3 as fallback; jobs write only to TimescaleDB on tx2. The real gap is *observability* — orin2 isn't pinged by
   nodewatch, has no node-stats logger, no SSH alias.
 
-- [ ] 🔴 **TX2 SSH credential is stale (found 2026-11-15).** `python3 ops-tools/runcmd.py tx2 ahytx2-desktop '...'`
+- [x] ✅ ~~**TX2 SSH credential is stale (found 2026-11-15).**~~ **Corrected 2026-11-15 (later): not a credential problem.** The failing call used `ahytx2-desktop` (the TX2's hostname) as the SSH *user*; the user is `ahytx2`. `python3 ops-tools/runcmd.py tx2 ahytx2 …` works, and so does `sudo` with `TX2_PASS`. Live check: up 28 days, eMMC `/` 60%, SSD `/mnt/tx2-ssd` 16%, docker holds `local/*` through `marketdata-data:v8` / `telegram-digest:v42`. Still to do: the §2 fixed-config re-verification. Original (wrong) entry: `python3 ops-tools/runcmd.py tx2 ahytx2-desktop '...'`
   returns `CONNECT FAIL … Authentication failed.` from this workstation. The TX2 itself is **healthy**
   (`timescaledb-0` Running, `llm-gateway` Running, `sentiment-scorer`/`headline-ner` Succeeded, 16/16 heartbeat feeds
   fresh) — this is purely a credential gap, but it **blocks the §6 image cycle** (build → tarball → import → apply)
@@ -310,23 +571,16 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   (15.5 G used of 27.4 G — up from 54% at the 2026-10-10 move, alert threshold 85%); SSD `/dev/sda4` pgdata at
   **16 %** (23 G used of 157 G).
 
-- [ ] 🟠 **Orin nodes are unmonitored (found 2026-11-15).** orin1/orin2 (joined 2026-11-05) are missing from three
-  places: (a) `nodewatch.sh` on pi0 still pings only `pi0..pi3` + `tx2` — verified by reading
-  `/usr/local/bin/nodewatch.sh`; (b) neither node runs the AR-12 `node-stats-log.sh` host cron, so they contribute no
-  telemetry to `stats.csv`; (c) there is no `ORIN1_IP`/`ORIN2_IP` alias in `.hosts.env` and no `_creds.py` password
-  slot, so `ops-tools/runcmd.py` cannot reach them (no `vcgencmd`/throttle check, no image-import helper via that tool).
-  Direct `ssh orin1` / `ssh orin2` now works passwordless from the admin workstation (Tailscale IPs reachable),
-  but `ops-tools` host-aware commands still need `.hosts.env` + `_creds.py` entries.
-  Consequence: a failure of the node that runs **every floating CronJob** is invisible to the out-of-cluster watcher.
+- [x] ✅ 2026-11-19 **Orin nodes are monitored** (was: unmonitored, found 2026-11-15). (a) `nodewatch.sh` now watches `orin1` and `orin2` (keys `ORIN1_IP`/`ORIN2_IP` are required — a missing address is exit 2, not a silent gap); installed on pi0 with `/etc/nodewatch.hosts` extended (previous files kept as `*.bak-20261119`), dry run and the next scheduled run both `down=[none]`, md5 = repo. (b) `node-stats-log.sh` + root cron `*/5` + logrotate installed on both Orins, first samples written; `collect-node-stats.sh` pulls them over `scp`. (c) No `_creds.py` slot: the Orins use key auth and `sudo -n`, so `ssh orin1` / `ssh orin2` is the supported path. (`tests/test-nodewatch.sh`, 14 checks.)
 
-- [ ] 🟡 **Admin-workstation clock skew (observed 2026-11-15).** The workstation clock was ~10 h 50 m behind UTC at the
+- [x] ✅ 2026-11-26 (rule now step 0 of the ops manual §7 checklist; `NTPSynchronized=yes` today) **Admin-workstation clock skew (observed 2026-11-15).** The workstation clock was ~10 h 50 m behind UTC at the
   start of the session and self-corrected mid-session (NTP sync). While skewed, `kubectl get` relative columns
   ("LAST SCHEDULE 94m") and any freshness maths computed against the workstation clock are **wrong by that offset**.
   Always compute freshness against the **cluster/DB** clock (`kubectl` timestamps, `pipeline_heartbeat.last_check`),
   never against the local workstation clock. Worth a `timedatectl show -p NTPSynchronized` sanity check at the start
   of a health run.
 
-- [ ] 🟡 **Pre-commit guard false-positives on the LLM provider name (found 2026-11-15).** `LLM_PROVIDER` in the
+- [x] ✅ 2026-11-26 (owner: "complete all" — fixed with an explicit `NON_SECRET_KEYS = {"LLM_PROVIDER"}` list in the hook: that one value is no longer matched, every other entry stays a strong secret; 2 new hook tests, 21 total) **Pre-commit guard false-positives on the LLM provider name (found 2026-11-15).** `LLM_PROVIDER` in the
   gitignored `.secrets.env` is a **vendor identifier, not a credential**, but the guard treats every non-`WEAK_KEYS`
   entry as a strong secret — so **any newly added line containing that literal is blocked**, even in documentation
   ("the NVIDIA device plugin", the GPU resource key, the GPU RuntimeClass). The 2026-11-15 doc refresh had to reword
@@ -712,7 +966,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   truncate to mid-April) — `nse_range()` paginates with a truncation-resume guard, tested. AR-5 rider:
   the nse Dockerfile now installs from requirements.lock. v5/v6 were burned on the way (tz-mix bug,
   the 70-cap) — tags bumped per rule, broken images removed from the Pis, tarball store holds v7 only.
-- [ ] 🔶 Per-job heartbeat v2 + fetcher-internal upstream guards — lands with
+- [x] ✅ 2026-11-26 (heartbeat half: every job writes a `job_runs` row since data v12 / light v2 — "2026-11-26 pass" in §1; fetcher-internal upstream guards remain per-fetcher work) Per-job heartbeat v2 + fetcher-internal upstream guards — lands with
   the next NATURAL image rebuilds (don't rebuild 9 working images just for
   this). NEW jobs start on the v2 pattern directly (rbi-fetcher already writes
   its own 'rbi' row). ✅ 2026-10-18 `pipeline-health:v5` adopted `rbi` into its FEEDS (checks `max(ts)` of the
@@ -776,15 +1030,17 @@ Full evidence and rationale: `architecture-review-2026-10-10.md`. Order = its §
     Archive pulled to `out/backups/k3s/k3s-cp-backup-2026-10-18.tar.gz` (gitignored, mode 600 — **holds the cluster join token**), sha256
     `851c663e…` identical on both ends, removed from pi2 `/tmp`. ✅ **Recurring since 2026-10-18:** `ops-tools/pull-k3s-backup.sh` (adds
     `server/tls` + `server/cred` so a rebuilt pi2 keeps the cluster CA; load gate: skips if pi2 load1 > 3; keeps 14), workstation cron 03:30 local;
-    restore steps in ops manual §9. 🔶 **Restore never rehearsed** — drill it on a spare SSD before relying on it. Cron needs the workstation on at 03:30.
+    restore steps in ops manual §9. ✅ **Restore rehearsed 2026-11-26** (§0 row). Cron needs the workstation on at 03:30.
     - ✅ **2026-11-15 in-cluster fast-path copy added:** `pull-k3s-backup.sh` now also pushes each archive to pi3 at
       `~/k3s-cp-backups/k3s-cp-backup-<date>.tar.gz` (mode 600, keeps 7), so a restore can start from the cluster without waiting
       on the workstation. Workstation copy remains the primary off-cluster DR copy.
       ✅ **2026-11-15 fixed (review):** the first target was under the pod-mounted `/var/lib/market-data/backups` hostPath
       (secrets readable from `pg-backup`/`restore-drill`) and never landed (root-owned dir, error hidden). Now the pi3 user's
       `~/k3s-cp-backups/` (700/600, sha256 re-verified on pi3); first copy landed and verified 2026-11-15.
-  - Off-site copy: **needs an owner decision** — no cloud tool or remote is configured on the workstation (no rclone/restic/aws/b2). Pick a
-    destination + encryption (e.g. `restic` to B2/S3, or rclone crypt); dumps hold `bot_users` chat ids and the k3s archive holds the join token.
+  - Off-site copy: **destination decided 2026-11-15: a Vostro's SATA HDD at the remote site**, via a nightly `restic`-encrypted
+    push over Tailscale of the TimescaleDB dump and the k3s archive. Encryption is mandatory: dumps hold `bot_users` chat ids and the
+    k3s archive holds the join token. SMART-check the 2019 HDD first. Cloudflare R2 (SaaS plan) can be the second off-site copy
+    later. Later, after the Vostro RAM upgrade: a periodic off-site restore drill (`pg_restore` + row counts). Roadmap H2.
 - [ ] 🔶 **AR-11 (Phase 0)** fix `pg-backup` — **applied + canary-validated 2026-10-11 ~23:40 UTC (not by this session — applied
   by the owner or another session; I only found it)**: live spec carries the new script; pi3 holds `marketdata-2026-10-11.dump`
   (171 MB) + `.sha256` (`sha256sum -c` OK 2026-10-12), the 0-byte 10-10 file and the 10-03 dump are gone. The CronJob is still
@@ -1088,9 +1344,8 @@ practice · ⚪ unproven here · ⚠️ citation not verified.
 
 ## 5. Recurring (never "done" — calendar items)
 
-- [ ] 🔄 Daily: `/health` checklist (ops manual §7). Automatic: 23 CronJobs.
-- [ ] 🔄 Weekly (until the daily split detection ships — DQ-1): `PSQL_CMD=… python3 ops-tools/audit-price-adjustments.py audit`; repair any mismatch with `emit-repair <SYM>`
-  (reviewed SQL, one transaction per symbol). Last run 2026-10-13: only CTVA, repaired.
+- [ ] 🔄 Daily: `/health` checklist (ops manual §7). Automatic: 36 CronJobs.
+- [x] ✅ 2026-11-26 **Weekly price audit retired** — the daily split detection has shipped (v10/v11) and the audit was clean on 11-04 and again on 11-26 (0 mismatches). Run `ops-tools/audit-price-adjustments.py audit` ad hoc after any price-writer change.
 - [ ] 🔄 Monthly (1st): fdi-watch logs DPIIT links → 5-min manual INSERT.
 - [ ] 🔄 Yearly (January): merge the previous year's weekly chunks of `stock_prices`/`index_prices` (ADR 0016;
   `ops-tools/sql/2026-10-18-merge-weekly-chunks.sql`, verified dump first). Due 2027-01 for the 2026 chunks.
@@ -1108,7 +1363,7 @@ practice · ⚪ unproven here · ⚠️ citation not verified.
 
 - JetPack 5 reflash (lifts CUDA/cgroup ceilings; recovery-mode, full revalidation)
 - Longhorn/OpenEBS · Loki · Argo/Tekton · Citus (pi2 1 GB ceiling — ADR 0008)
-- 4th Pi worker · streaming ingestion · public-website/VPS front
+- streaming ingestion · public-website/VPS front (the 4th Pi worker left the icebox 2026-11-15 — §0 projects)
   Detail: roadmap §10; findings icebox; ADRs 0008.
 
 ---

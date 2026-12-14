@@ -5,8 +5,8 @@
 > **Last fully healthy cluster check: 2026-11-15** — 6 k3s nodes Ready (pi2 cordoned), 36 CronJobs live and **none
 > suspended**, TimescaleDB/Grafana/Telegram-bot/marketview/llm-gateway all Running, `pipeline_heartbeat` 16/16 feeds
 > `fresh`, 30 of the 31 jobs started in the last 26 h `Succeeded` (0 failures; `nse-fundamentals` still `Running` at
-> the check — long weekly job). TX2 SSH auth failed from the admin workstation that day, so the TX2 fixed-config and
-> disk checks were not re-run — the TX2 workloads themselves are healthy.
+> the check — long weekly job). The TX2 fixed-config checks were not re-run. An apparent SSH auth failure that
+> day was a wrong user (`ahytx2-desktop` is the hostname; the user is `ahytx2`), and the disk was checked later (eMMC 60%, SSD 16%).
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
 > active fetcher; data current through Friday 2026-11-06 (markets closed weekend). See §8 for the full runbook entries.
@@ -70,19 +70,21 @@ re-runs and late corrections overwrite cleanly, never duplicate.
 |---|---|---|---|---|
 | pi0 | Pi 1 B+, 512 MB | <pi0-ip> | <pi0-tailnet-ip> (joined 2026-10-11) | Pi-hole v6.4.3 + unbound (DNS) |
 | pi1 | Pi 3 B, 1 GB, 233 GB SSD | <pi1-ip> | <pi1-tailnet-ip> | k3s worker (ingestion pool) |
-| pi2 | Pi 3 B+, 1 GB | <pi2-ip> | <pi2-tailnet-ip> | k3s control-plane — FRAGILE, see §8 |
+| pi2 | Pi 3 B+, 1 GB | <pi2-ip> | <pi2-tailnet-ip> | k3s worker (formerly control-plane; moved to k3s-cp on N100, 2026-11-16) |
+| k3s-cp | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | k3s control-plane only; tainted `CriticalAddonsOnly=true:NoExecute` |
 | pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | k3s worker; Grafana + pg-backup pinned here |
 | ahytx2-desktop | Jetson TX2, 7.7 GB | <tx2-ip> (router DHCP reservation, confirmed 2026-10-03) | <tx2-tailnet-ip> | GPU/tainted worker; DB host |
-| orin1 | Orin Nano, 8 GB | <orin1-ip> | — | k3s worker, tainted `gpu=orin:NoSchedule` (reserved for the STT/TTS voice layer — **not deployed**) |
-| orin2 | Orin Nano, 8 GB | <orin2-ip> | — | k3s worker, **untainted** — where the floating market-data jobs now run |
+| orin1 | Orin Nano, 8 GB | <orin1-ip> | — | k3s worker, tainted `gpu=orin:NoSchedule` (runs the STT/TTS voice layer: `stt-service` + `tts-service`, live 2026-11-19) |
+| orin2 | Orin Nano, 8 GB | <orin2-ip> | — | k3s worker, tainted `gpu=orin:NoSchedule` — GPU only: voice (STT/TTS) + robotics, no floating market-data jobs |
 
 - Per-node jobs, pinned workloads and blast radius: see `node-roles.md` (2026-11-15). Live check 2026-11-15: pi2 is
   **cordoned** (`SchedulingDisabled`) since 2026-10-10 06:11 UTC (taint `timeAdded`; set during the outage recovery — reason
   inferred, not recorded). Keep it cordoned.
-- k3s: server v1.36.4+k3s1 (pi2); agents v1.36.4 on the Pis, **pinned v1.35.3+k3s1 on TX2**, v1.37.2 on orin1/orin2.
+- k3s: server **v1.37.2+k3s1** on k3s-cp/minipc (upgraded 2026-11-26 by binary swap; rollback binary `/usr/local/bin/k3s.v1.36.4` kept until ~2026-12-10, on the Pis too); agents v1.37.2 on the Pis (same day), **pinned v1.35.3+k3s1 on TX2**, v1.37.2 on orin1/orin2.
 - **Label/taint drift to be aware of (2026-11-15):** both Orin nodes carry `hardware=orin-cpu` (not `hardware=orin`) and the
-  Orin taint key is `gpu=orin` (not `hardware=orin`). The voice manifests under `manifests/voice/` still select
-  `hardware: orin` and tolerate `hardware=orin` — **they would not schedule as written**. See `node-roles.md` §2.
+  Orin taint key is `gpu=orin` (not `hardware=orin`). The voice manifests under `manifests/voice/` select
+  `hardware: orin-cpu` and tolerate `gpu=orin` (fixed 2026-11-17); both services run on orin1 (`stt-service:v3`,
+  `tts-service:v2`, 2026-11-19). See `node-roles.md` §2.
 - **TX2's GPU is not exposed to Kubernetes:** the node carries the GPU-present label but advertises **no GPU
   allocatable capacity** — the NVIDIA device plugin runs only on orin1/orin2. Reach TX2's GPU through the GPU
   RuntimeClass (smoke-test path) — never request the NVIDIA GPU resource on a `nodeSelector: hardware=gpu` node.
@@ -192,42 +194,42 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 
 | CronJob | Schedule | Image (node-local, Never pull) | Writes to |
 |---|---|---|---|
-| nse-fetcher | 15 11 * * * | local/marketdata-data:v8 (commits per calendar year) | index_prices (11 Indian indices: 9 via Yahoo incl. ^CRSLDX Nifty 500 + ^CNXAUTO/^CNXFMCG via NSE-direct indicesHistory since 2026-10-26 — the API caps 70 records/call, the fetcher paginates; MIDCAP150 pre-2019 history backfilled from NSE, Yahoo owns 2019-01-14→) |
-| fiidii-fetcher | 0 14 * * * | local/marketdata-light:v1 | capital_flows (FII/DII net) |
-| factors-fetcher | 0 11 2 * * | local/marketdata-light:v1 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
-| membership-history | 30 11 2 * * | local/marketdata-data:v8 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
-| stock-valuation | 10 2 * * * | local/marketdata-data:v8 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
-| prediction-tracker | 40 2 * * * | local/marketdata-data:v8 | prediction_snapshots + prediction_outcomes (schema 18: write-once daily claims, resolved at 30/91/182d vs adjusted returns, benchmark-relative) |
-| ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v1 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
-| earnings-calendar | 0 12 * * 0 | local/marketdata-data:v8 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
-| accuracy-check | 30 12 * * 0 | local/marketdata-data:v8 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
-| research-watcher | 0 13 * * 1 | local/marketdata-light:v1 | research_items (ADR 0031: weekly paper collector — JF/JFE peer-reviewed feeds + NBER + arXiv; venue-tier + keyword scoring; append-only, never edits the curated Strategy Lab tiers) |
-| yfinance-fetcher | 30 22 * * * | local/marketdata-data:v8 (commits per calendar year) | index_prices (29 tickers — `^RUI` Russell 1000 added 2026-10-10; **history from 1985** backfilled 2026-10-10 for all 38 index tickers: 292,387 rows, 299 chunks — 262 weekly for 2021-10 → 2026-10 plus one-year chunks for everything created since `set_chunk_time_interval('index_prices', '365 days')`; see `yfinance/backfill-job.yaml`) |
-| fx-fetcher | 0 23 * * * | local/marketdata-data:v8 | fx_rates (10 pairs) |
-| yields-fetcher | 15 23 * * * | local/marketdata-data:v8 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
-| rates-fetcher | 20 23 * * * | local/marketdata-data:v8 | interest_rates DFF + bond_yields DGS2/10/30 |
-| news-fetcher | 45 23 * * * | local/marketdata-light:v1 | raw_headlines (RSS staging) |
-| sentiment-scorer | 15 0 * * * | local/marketdata-ml:v1 (TX2 only) | news_sentiment |
-| ta-compute | 30 0 * * * | local/marketdata-data:v8 | technical_indicators |
+| nse-fetcher | 15 11 * * * | local/marketdata-data:v12 (commits per calendar year) | index_prices (11 Indian indices: 9 via Yahoo incl. ^CRSLDX Nifty 500 + ^CNXAUTO/^CNXFMCG via NSE-direct indicesHistory since 2026-10-26 — the API caps 70 records/call, the fetcher paginates; MIDCAP150 pre-2019 history backfilled from NSE, Yahoo owns 2019-01-14→) |
+| fiidii-fetcher | 0 14 * * * | local/marketdata-light:v2 | capital_flows (FII/DII net) |
+| factors-fetcher | 0 11 2 * * | local/marketdata-light:v2 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
+| membership-history | 30 11 2 * * | local/marketdata-data:v12 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
+| stock-valuation | 10 2 * * * | local/marketdata-data:v12 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
+| prediction-tracker | 40 2 * * * | local/marketdata-data:v12 | prediction_snapshots + prediction_outcomes (schema 18: write-once daily claims, resolved at 30/91/182d vs adjusted returns, benchmark-relative) |
+| ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v2 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
+| earnings-calendar | 0 12 * * 0 | local/marketdata-data:v12 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
+| accuracy-check | 30 12 * * 0 | local/marketdata-data:v12 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
+| research-watcher | 0 13 * * 1 | local/marketdata-light:v2 | research_items (ADR 0031: weekly paper collector — JF/JFE peer-reviewed feeds + NBER + arXiv; venue-tier + keyword scoring; append-only, never edits the curated Strategy Lab tiers) |
+| yfinance-fetcher | 30 22 * * * | local/marketdata-data:v12 (commits per calendar year) | index_prices (29 tickers — `^RUI` Russell 1000 added 2026-10-10; **history from 1985** backfilled 2026-10-10 for all 38 index tickers: 292,387 rows, 299 chunks — 262 weekly for 2021-10 → 2026-10 plus one-year chunks for everything created since `set_chunk_time_interval('index_prices', '365 days')`; see `yfinance/backfill-job.yaml`) |
+| fx-fetcher | 0 23 * * * | local/marketdata-data:v12 | fx_rates (10 pairs) |
+| yields-fetcher | 15 23 * * * | local/marketdata-data:v12 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
+| rates-fetcher | 20 23 * * * | local/marketdata-data:v12 | interest_rates DFF + bond_yields DGS2/10/30 |
+| news-fetcher | 45 23 * * * | local/marketdata-light:v2 | raw_headlines (RSS staging) |
+| sentiment-scorer | 15 0 * * * | local/marketdata-ml:v2 (TX2 only) | news_sentiment |
+| ta-compute | 30 0 * * * | local/marketdata-data:v12 | technical_indicators |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | /var/lib/market-data/backups on pi3 |
-| pipeline-health | 45 1 * * * | local/marketdata-light:v1 | pipeline_heartbeat (feed freshness, **16 feeds** incl. rbi + llm_narrative + llm_gateway; weekend-safe 96 h on stock prices/scores since v5) |
-| intraday-fetcher | 10 * * * * | local/marketdata-data:v8 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |
-| universe-refresh | 0 9 * * 0 | local/marketdata-data:v8 | universe_constituents + ticker_names (998 symbols) |
-| stock-prices | 30 23 * * * | local/marketdata-data:v8 | stock_prices (998 symbols, 5d window) |
-| stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v8 | stock_fundamentals (EDGAR US + yfinance NSE, resumable) |
-| stock-metrics | 0 2 * * * | local/marketdata-data:v8 | stock_metrics_daily |
-| stock-screener | 15 2 * * * | local/marketdata-data:v8 | stock_scores + screening_runs (v8: house conn pattern, both universes — see §8) |
-| stock-report | 30 2 * * * | local/marketdata-data:v8 | stock_reports (top-25/universe + __digest__; v8: today's shortlist only) |
-| nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v8 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed — verified running 2026-11-15** |
-| rbi-fetcher | 0 7 * * * | local/marketdata-light:v1 | interest_rates (7 IN_* policy rates) + bond_yields (5 G-Sec tenors + 3 T-bills) + pipeline_heartbeat self-row 'rbi' |
-| headline-ner | 45 0 * * * | local/marketdata-light:v1 (TX2 only) | headline_entities + headline_events (gazetteer extraction over raw_headlines, ADR 0010) |
-| fdi-watch | 0 9 1 * * | local/marketdata-light:v1 | logs only (manual INSERT follows) |
-| telegram-digest | 0 8 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/telegram-digest:v42 (pinned pi1) | Telegram digest (read-only; no DB write) |
-| telegram-alerts | 45 2 * * * (node-local, after the screener chain) | local/telegram-digest:v42, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only): screener top-20 entries/exits, watchlist moves/crossings/news events; silent when nothing changed (added 2026-10-10) |
-| llm-narrative | 40 7 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/marketdata-light:v1 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
-| news-embed | 0 1 * * * | local/marketdata-light:v1 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
-| ml1-anomalies | 0 2 * * * | local/marketdata-data:v8 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, feed row-count + freshness drops |
-| ml3-volatility | 0 3 * * * | local/marketdata-data:v8 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
+| pipeline-health | 0 13 * * * | local/marketdata-light:v2 | pipeline_heartbeat (feed freshness, **16 feeds** incl. rbi + llm_narrative + llm_gateway; weekend-safe 96 h on stock prices/scores since v5; runs after stock-screener 02:15 + nse-fetcher 11:15 PST so Monday data is fresh at eval time) |
+| intraday-fetcher | 10 * * * * | local/marketdata-data:v12 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |
+| universe-refresh | 0 9 * * 0 | local/marketdata-data:v12 | universe_constituents + ticker_names (998 symbols) |
+| stock-prices | 30 23 * * * | local/marketdata-data:v12 | stock_prices (998 symbols, 5d window) |
+| stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v12 | stock_fundamentals (EDGAR US + yfinance NSE, resumable) |
+| stock-metrics | 0 2 * * * | local/marketdata-data:v12 | stock_metrics_daily |
+| stock-screener | 15 2 * * * | local/marketdata-data:v12 | stock_scores + screening_runs (v8: house conn pattern, both universes — see §8) |
+| stock-report | 30 2 * * * | local/marketdata-data:v12 | stock_reports (top-25/universe + __digest__; v8: today's shortlist only) |
+| nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v12 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed — verified running 2026-11-15** |
+| rbi-fetcher | 0 7 * * * | local/marketdata-light:v2 | interest_rates (7 IN_* policy rates) + bond_yields (5 G-Sec tenors + 3 T-bills) + pipeline_heartbeat self-row 'rbi' |
+| headline-ner | 45 0 * * * | local/marketdata-light:v2 (TX2 only) | headline_entities + headline_events (gazetteer extraction over raw_headlines, ADR 0010) |
+| fdi-watch | 0 9 1 * * | local/marketdata-light:v2 | logs only (manual INSERT follows) |
+| telegram-digest | 0 8 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/telegram-digest:v45 (pinned pi1) | Telegram digest (read-only; no DB write) |
+| telegram-alerts | 45 2 * * * (node-local, after the screener chain) | local/telegram-digest:v45, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only): screener top-20 entries/exits, watchlist moves/crossings/news events; silent when nothing changed (added 2026-10-10) |
+| llm-narrative | 40 7 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/marketdata-light:v2 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
+| news-embed | 0 1 * * * | local/marketdata-light:v2 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
+| ml1-anomalies | 0 2 * * * | local/marketdata-data:v12 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, feed row-count + freshness drops |
+| ml3-volatility | 0 3 * * * | local/marketdata-data:v12 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
 
 ### Always-on / one-shot resources
 
@@ -258,7 +260,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
   alerting-provisioning error and the section is all-or-nothing per file —
   a bad alerting.yaml crash-loops the pod (finds F29–F32).
 - Telegram two-way listener (2026-10-09, Tier 2): Deployment `telegram-bot`
-  (1×, pi1), `local/telegram-digest:v42` (since 2026-10-10: stock/watchlist/
+  (1×, pi1), `local/telegram-digest:v45` (since 2026-10-10: stock/watchlist/
   screener/world commands, telegram-bot doc §1a) with `args: bot.py` — the ONLY
   getUpdates consumer (Telegram 409s a second poller; the digest CronJob and
   Grafana only sendMessage). Multi-user (ADR 0012, v8): answers the owner + `bot_users`
@@ -269,8 +271,9 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 - One-shot Jobs (kept as manifests, run on demand): `backfill-*-1y` (history
   seeding), `timescaledb-schema`, `timescaledb-write-test`, `restore-drill`.
   **Re-running the schema Job:** after editing `schema-configmap.yaml`, `kubectl apply` it, then run the Job under a NEW name
-  (e.g. `sed '8s/name: timescaledb-schema$/name: schema-<tag>/' manifests/timescaledb/schema-job.yaml | kubectl apply -f -`;
-  replace only line 8 — the ConfigMap reference further down must keep its name). The permission config denies deleting
+  (e.g. `sed 's/^  name: timescaledb-schema$/  name: schema-<tag>/' manifests/timescaledb/schema-job.yaml | kubectl apply -f -`;
+  the two-space anchor renames only the Job's metadata name — the ConfigMap reference further down is deeper-indented
+  and must keep its name. 2026-11-15: the old `8s/…/` form had silently stopped matching after the header grew). The permission config denies deleting
   anything named `timescaledb…` (rule 5), so the old Job cannot be deleted and re-created. Schema 09 (multi-user bot) was applied
   this way on 2026-10-12 as `schema-multiuser-09`; a first attempt (`timescaledb-schema-09`, ConfigMap name rewritten by a too-broad
   sed) never started and was suspended, not deleted.
@@ -333,7 +336,7 @@ adj_close is NOT continuous across these dates; returns/momentum spanning them a
 names. No source gives us the cost-split ratio, so nothing is invented — revisit if NSE's corporate-action
 feed is ever wired in. **NSE `DUMMY*` rows** are placeholders NSE parks in index CSVs after a demerger;
 `universe_refresh.py` skips them since 2026-11-12. **Delisted names still in Wikipedia's S&P 400/600 lists**
-(QRVO, BLFS, LEG, HLX, CWEN-A, ACA, RAMP, INDV, LXP on 2026-11-13) stay `active` until Wikipedia updates;
+(QRVO, BLFS, LEG, HLX, CWEN-A, ACA, RAMP, INDV, LXP on 2026-11-13; NWE from 2026-11-19) stay `active` until Wikipedia updates;
 they are never scored (no fresh price), so this is a few wasted Yahoo calls, not a data error.
 
 ## 5. Database reference
@@ -459,20 +462,20 @@ done
 # 3. Build on TX2 (native ARM64, no QEMU). Warm cache ≈ seconds; cold pip
 #    layer can exceed the 120 s channel limit → nohup + poll (note above):
 python3 ops-tools/runcmd.py tx2 ahytx2 \
-  'echo @@PW@@ | sudo -S docker build -t local/marketdata-data:v8 /home/ahytx2/md-build 2>&1 | tail -2'
+  'echo @@PW@@ | sudo -S docker build -t local/marketdata-data:v9 /home/ahytx2/md-build 2>&1 | tail -2'
 
 # 3b. Verify the image carries the code you think it does (build-before-commit
 #     race: telegram v33 was built minutes before 36e6529 landed and shipped a
 #     stale stocks.py/bot.py — caught 2026-10-30 by this check; the tag was
 #     burned, never deployed). md5sum every COPY'd file in-image vs the repo:
 python3 ops-tools/runcmd.py tx2 ahytx2 \
-  'echo @@PW@@ | sudo -S docker run --rm local/marketdata-data:v8 md5sum /app/fx-fetcher.py 2>/dev/null'
+  'echo @@PW@@ | sudo -S docker run --rm local/marketdata-data:v9 md5sum /app/fx-fetcher.py 2>/dev/null'
 md5sum manifests/images/data/fx-fetcher.py   # must match line for line
 
 # 4. Save the tarball STRAIGHT INTO the archive (restore source if a node's
 #    containerd store is lost — §8 prune incident), plus a home-dir copy to pull:
 python3 ops-tools/runcmd.py tx2 ahytx2 \
-  'echo @@PW@@ | sudo -S sh -c "docker save local/marketdata-data:v8 | gzip > /mnt/tx2-ssd/image-tarballs/marketdata-data-v8.tar.gz && cp /mnt/tx2-ssd/image-tarballs/marketdata-data-v8.tar.gz /home/ahytx2/marketdata-data-v8.tar.gz && chown ahytx2:ahytx2 /home/ahytx2/marketdata-data-v8.tar.gz" && ls -lh /home/ahytx2/marketdata-data-v8.tar.gz'
+  'echo @@PW@@ | sudo -S sh -c "docker save local/marketdata-data:v9 | gzip > /mnt/tx2-ssd/image-tarballs/marketdata-data-v9.tar.gz && cp /mnt/tx2-ssd/image-tarballs/marketdata-data-v9.tar.gz /home/ahytx2/marketdata-data-v9.tar.gz && chown ahytx2:ahytx2 /home/ahytx2/marketdata-data-v9.tar.gz" && ls -lh /home/ahytx2/marketdata-data-v9.tar.gz'
 python3 ops-tools/runcmd.py tx2 ahytx2 \
   'cd /mnt/tx2-ssd/image-tarballs && echo @@PW@@ | sudo -S sh -c "sha256sum *.tar.gz > SHA256SUMS.all" && grep marketdata-data SHA256SUMS.all'
 
@@ -484,9 +487,8 @@ python3 ops-tools/getfile.py tx2 ahytx2 \
 #    · node-pinned images (telegram-digest, marketview → pi1): that node only
 #    · TX2-only images (sentiment, headline-ner, …): skip this step entirely
 #    · unpinned CronJobs: all Pi workers (pi1/pi2/pi3)
-#    · data + light images ALSO on orin2 (worker since 2026-11-13; `ssh orin2` works passwordless from the admin
-#      workstation — use `runcmd.py orin2 orin2` or putfile directly; host key pinned, address from
-#      `kubectl get node orin2`)
+#    · data + light images ALSO on pi1/pi3/pi2 (worker since 2026-11-16; `ssh pi1/pi3/pi2` works passwordless from the admin
+#      workstation — use `runcmd.py pi1 pi1` or putfile directly; host key pinned, address from `kubectl get node pi1`)
 for h in pi1 pi3; do   # data image runs on pi1/pi3; light runs on TX2 too; ml is TX2-only
   python3 ops-tools/putfile.py $h $h /tmp/marketdata-data-v1.tar.gz /home/$h/marketdata-data-v1.tar.gz
   python3 ops-tools/runcmd.py $h $h "echo @@PW@@ | sudo -S /usr/local/bin/k3s ctr -n k8s.io images import /home/$h/marketdata-data-v1.tar.gz 2>&1 | tail -1 && rm /home/$h/marketdata-data-v1.tar.gz"
@@ -528,6 +530,21 @@ light/ml/litellm tarballs above; older data v1–v3 and telegram v37–v41 tarba
 verifying their checksums, and `SHA256SUMS.pi-only-images` went with them). Historical tags are no longer kept: the repo +
 `requirements.lock` can rebuild any of them, and the live-image tarballs are what a store loss actually needs.
 
+**Live set 2026-11-26:** `marketdata-data:v12`, `marketdata-light:v2` (archived, `SHA256SUMS.all` regenerated; data v11 and light v1 stay
+as rollbacks, on the nodes too). Both images now record every run in `job_runs` (`mdjob.run_main`).
+
+**Live set 2026-11-19:** `marketdata-data:v11`, `telegram-digest:v45`, `marketdata-ml:v2` (archived with `SHA256SUMS.all`
+regenerated); data v9/v10, telegram v43/v44 and ml v1 stay as rollbacks. The voice images (`stt-service:v3`, `tts-service:v2`) are built ON
+orin1 and exist only in its docker + containerd stores — they are not in this archive (rebuild from
+`manifests/voice/*/` with the pinned `requirements.txt`).
+
+**Never stage a tarball in `/tmp` on a Pi (found 2026-11-19).** `/tmp` there is a 453 MB RAM-backed tmpfs: an
+uncompressed `marketdata-data-v9.tar` (≈475 MB) copied to `/tmp` on 2026-11-17 filled it on pi1, pi2 AND pi3, was
+truncated, and then sat there holding ~450 MB of each Pi's 905 MB of RAM for two days. Symptoms: `kubectl exec`
+fails with `write /tmp/runc-process…: no space left on device`, redirects into `/tmp` produce empty files, and
+jobs fail under memory pressure (eight CronJob runs failed in the hours after the copy). Stage tarballs in the
+user's home directory (on the SSD) as step 6 shows, and delete them after the import. Check: `df -h /tmp`.
+
 **TX2 docker build cache (2026-10-31):** the build store now holds exactly `local/marketdata-light:v1`, `local/marketdata-ml:v1`
 and `local/litellm-database:1.106.0` — every pre-AR-5 per-fetcher tag, the old marketview/telegram tags, the 24 dangling build
 layers and the base images (`python:3.11-slim`, `python:3.12-slim`, `ghcr.io/berriai/litellm-database:main-stable`) were removed
@@ -540,7 +557,7 @@ never a prune-all.
 **Dependency locking:** After any build, dump the versions:
 ```bash
 python3 ops-tools/runcmd.py tx2 ahytx2 \
-  'echo @@PW@@ | sudo -S docker run --rm local/marketdata-data:v8 pip freeze 2>/dev/null | grep -Ei "^(yfinance|pandas|psycopg|numpy|requests)"'
+  'echo @@PW@@ | sudo -S docker run --rm local/marketdata-data:v9 pip freeze 2>/dev/null | grep -Ei "^(yfinance|pandas|psycopg|numpy|requests)"'
 ```
 Paste output into `manifests/images/data/requirements.lock` for reproducible rebuilds.
 
@@ -566,8 +583,8 @@ python3 ops-tools/runcmd.py tx2  ahytx2 "echo @@PW@@ | sudo -S /usr/local/bin/k3
 # NOTE: check with `k3s ctr`, NOT `kubectl get node -o jsonpath={.status.images}` — the kubelet's
 # image list is an incomplete view. Verified 2026-11-15: status.images showed pi1 as missing
 # telegram-digest:v42 and marketdata-light:v1; both were present in containerd and in daily use.
-# The floating workers that need an import are now pi1, pi3 AND orin2 (orin2 runs all 31
-# floating CronJobs since 2026-11-13 — see node-roles.md §3.1).
+# The floating workers that need an import are now pi1, pi3 AND pi2 (floating jobs moved off orin2
+# when it became GPU-only for voice/robotics — see node-roles.md §3.1).
 
 # 2. Pull the missing tarball(s) from TX2 to the admin machine:
 python3 ops-tools/getfile.py tx2 ahytx2 /home/ahytx2/marketdata-data-v1.tar.gz /tmp/marketdata-data-v1.tar.gz
@@ -580,8 +597,9 @@ for h in pi1 pi3; do
   python3 ops-tools/runcmd.py $h $h "echo @@PW@@ | sudo -S rm /home/$h/marketdata-data-v1.tar.gz"
 done
 # pi2: must run detached (nohup) + poll — a foreground import wedges the session.
+# Stage tarballs in the home directory, NEVER /tmp (RAM tmpfs on the Pis — see the note above).
 # orin1: SKIP — tainted `gpu=orin:NoSchedule`, STT/TTS voice only, no market-data images.
-# orin2: uncordoned and receiving floating jobs; import via `ssh orin2` (passwordless from admin workstation).
+# orin2: SKIP — tainted `gpu=orin:NoSchedule`, voice + robotics only, no market-data images.
 
 # 4. Verify imports landed:
 python3 ops-tools/runcmd.py pi1 pi1 "echo @@PW@@ | sudo -S /usr/local/bin/k3s ctr -n k8s.io images ls | grep marketdata-data:v1 | head -1"
@@ -603,8 +621,7 @@ kubectl -n market-data exec timescaledb-0 -- env PGPASSWORD="$PW" \
 python3 ops-tools/runcmd.py tx2 ahytx2 "echo @@PW@@ | sudo -S sh -c 'cd /mnt/tx2-ssd/image-tarballs && sha256sum *.tar.gz > SHA256SUMS.all'"
 
 # 8. If orin2 was restored, uncordon it so the scheduler can use it again:
-kubectl uncordon orin2
-# Leave orin1 cordoned-by-taint (never un-taint — STT/TTS only).
+# Leave orin1 and orin2 cordoned-by-taint (never un-taint — GPU only: voice/robotics).
 
 **Never:** `crictl rmi --prune` / `ctr images prune` (deletes every CronJob image; `Never` pull cannot recover).
 **Never:** remove tags with prune — one by one by name only.
@@ -664,6 +681,10 @@ kubectl -n market-data exec timescaledb-0 -- env PGPASSWORD="$PW" \
 
 ```bash
 export KUBECONFIG=~/.kube/pi-cluster.yaml
+
+# 0. Is this workstation's clock right? (2026-11-15: it was ~11 h off; every AGE / LAST SCHEDULE
+#    column and any freshness maths done locally is wrong by the offset. Trust cluster/DB timestamps.)
+timedatectl show -p NTPSynchronized     # want: NTPSynchronized=yes
 
 # 1. Cluster health — all 4 nodes Ready?
 kubectl get nodes
@@ -1021,27 +1042,42 @@ Also: `ps`/`pgrep -af` on a host while a `runcmd.py` command runs shows the expa
 
 > Full runbook: `docs/backup-restore-runbook.md` (hardware matrix, DR scenarios, schedule summary, quick-reference commands). This section contains the copy-paste restore commands; the runbook has the complete picture.
 
-### Control-plane datastore (pi2) — daily second copy since 2026-10-18
+### Control-plane datastore (k3s-cp / minipc) — daily second copy since 2026-10-18
 k3s runs kine on SQLite (`/var/lib/rancher/k3s/server/db/state.db`), so `k3s etcd-snapshot` does not apply.
-`ops-tools/pull-k3s-backup.sh` takes a consistent copy with Python's sqlite3 online-backup API (pi2 has no
-`sqlite3` CLI), checks `PRAGMA integrity_check`, adds the server `token`, `server/tls` (CA + keys) and `server/cred`, pulls it to
-`out/backups/k3s/k3s-cp-backup-<date>.tar.gz` (mode 600 — **contains the join token and the cluster CA private keys**), verifies sha256,
-deletes the remote copy, keeps 14. Skips (exit 5) if pi2 load1 > 3.
-Each run also pushes the same archive to pi3 at `~/k3s-cp-backups/k3s-cp-backup-<date>.tar.gz` (mode 600, keeps 7)
+`ops-tools/pull-k3s-backup.sh` takes a consistent copy with Python's sqlite3 online-backup API
+(k3s-cp/minipc has no `sqlite3` CLI), checks `PRAGMA integrity_check`, adds the server `token`,
+`server/tls` (CA + keys) and `server/cred`, pulls it to
+`out/backups/k3s/k3s-cp-backup-<date>.tar.gz` (mode 600 — **contains the join token and the cluster
+CA private keys**), verifies sha256, deletes the remote copy, keeps 14. Each run also pushes the
+same archive to pi3 at `~/k3s-cp-backups/k3s-cp-backup-<date>.tar.gz` (mode 600, keeps 7)
 as an in-cluster fast-path restore landing zone; the workstation copy remains the primary off-cluster DR copy.
 Workstation cron 03:30 local → `out/logs/k3s-backup.log`; `pull-backups.py --prune-local 7` at 03:00 → `out/logs/pull-backups.log`.
-**Restore (pi2 disk/datastore lost — untested drill, quiet window, agents stay up):**
+**Restore (k3s-cp/minipc disk/datastore lost — rehearsed 2026-11-26, quiet window, agents stay up):**
 ```bash
-# 1. on pi2 (same hostname/IP; k3s installed):  sudo systemctl stop k3s
-# 2. putfile the archive, then:  tar -xzf k3s-cp-backup-<date>.tar.gz -C /tmp
+# 1. on k3s-cp/minipc (same hostname/IP; k3s installed):  sudo systemctl stop k3s
+# 2. copy the archive over (scp, key auth), then:  tar -xzf k3s-cp-backup-<date>.tar.gz -C /tmp
 # 3. sudo cp /var/lib/rancher/k3s/server/db/state.db /tmp/state.db.broken 2>/dev/null; \
 #    sudo rm -f /var/lib/rancher/k3s/server/db/state.db-{wal,shm}; \
 #    sudo cp /tmp/k3s-cp-backup/state.db /var/lib/rancher/k3s/server/db/state.db
 # 4. same token + certs: sudo cp /tmp/k3s-cp-backup/token /var/lib/rancher/k3s/server/token; \
-#    sudo cp -a /tmp/k3s-cp-backup/tls /tmp/k3s-cp-backup/cred /var/lib/rancher/k3s/server/
+#    sudo cp -a /tmp/k3s-cp-backup/tls /var/lib/rancher/k3s/server/tls; \
+#    sudo cp -a /tmp/k3s-cp-backup/cred /var/lib/rancher/k3s/server/cred
+# 4b. ONLY if the host's address differs from the old one:
+#    sudo rm -f /var/lib/rancher/k3s/server/tls/dynamic-cert.json   and add --tls-san <new address>.
+#    The cached serving certificate lists only the old addresses; k3s loops on
+#    "CA cert validation failed … certificate is valid for …, not <new address>" and never serves.
 # 5. sudo systemctl start k3s → kubectl get nodes (agents keep trusting the restored CA and reconnect).
-#    Never rehearsed — do a drill on a spare SD/SSD before relying on it.
+#    rm -rf /tmp/k3s-cp-backup* afterwards — it holds the join token and the CA private keys.
 ```
+**Rehearsal record (2026-11-26):** archive `k3s-cp-backup-2026-11-27.tar.gz` (1.5 MB, 1,879 kine rows) restored into a
+throwaway `rancher/k3s:v1.36.4-k3s1` container on the workstation — Docker `--internal` network (no route to the LAN,
+so it could not touch the real cluster), fixed container address, `server --disable traefik --disable-agent
+--node-ip/--advertise-address/--bind-address/--tls-san <container address>`. Timings: sha256 check + extract < 1 s,
+copy-in + start to a serving API **2 s**. `kubectl get nodes` listed all 7 nodes; `market-data` held the same object
+counts as live (36 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); the restored server CA
+fingerprint equals the live cluster's, so agents would trust it. Not covered: agents reconnecting (needs the real
+address) and a k3s install from scratch on new hardware. Two false starts worth knowing: k3s exits on a network with
+no default route unless the addresses are given explicitly, and step 4b above.
 
 ### Verify backup ran (daily 01:30 UTC)
 ```bash
@@ -1196,7 +1232,7 @@ old/new rows never compare — re-embed a day with the job if search looks thin.
   `/etc/nodewatch.secrets` mode 600, root cron `*/5`, delivery test HTTP 200). Order matters: an empty/absent credentials
   file makes the script record a state change as handled without sending it, so enable cron only after the secrets file
   exists and a delivery test succeeds; `TELEGRAM_CHAT_ID` must be numeric. Install on pi0 (outside
-  k3s): copy the script, create `/etc/nodewatch.hosts` (PI0_IP…TX2_IP) and `/etc/nodewatch.secrets` (mode 600:
+  k3s): copy the script, create `/etc/nodewatch.hosts` (PI0_IP…TX2_IP, K3S_CP_IP, ORIN1_IP, ORIN2_IP — every key required; orin1/orin2 added 2026-11-19) and `/etc/nodewatch.secrets` (mode 600:
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID), cron `*/5 * * * *`. Dry-run anywhere: `bash ops-tools/nodewatch.sh --dry-run`.
 - **Never without care:** TX2 k3s upgrade past v1.35 (cgroup v1 ceiling →
   control plane capped ~v1.38); TX2 apt upgrades (wrappers, §8); JetPack 5

@@ -16,16 +16,17 @@ spec:
         app: stt-service
     spec:
       restartPolicy: Always
+      nodeName: orin1
       nodeSelector:
-        hardware: orin
+        hardware: orin-cpu
       tolerations:
-        - key: hardware
+        - key: gpu
           operator: Equal
           value: orin
           effect: NoSchedule
       containers:
         - name: stt
-          image: local/stt-service:v1
+          image: local/stt-service:v3
           imagePullPolicy: Never
           ports:
             - containerPort: 8000
@@ -36,6 +37,28 @@ spec:
             limits:
               memory: "2Gi"
               cpu: "2"
+          env:
+            # Optional shared token: once the Secret `voice-api-token` (key `token`) exists,
+            # /transcribe and /speak require `Authorization: Bearer <token>`. Until then the
+            # services are open to in-cluster callers (ClusterIP only). Owner-run, see
+            # docs/pending-tasks.md.
+            - name: VOICE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: voice-api-token
+                  key: token
+                  optional: true
+            - name: WHISPER_DEVICE
+              value: "cpu"
+            - name: WHISPER_COMPUTE_TYPE
+              value: "int8"
+            - name: WHISPER_MODEL
+              value: "tiny"
+          volumeMounts:
+            # Whisper's model is downloaded here on first start; on the node's disk it
+            # survives restarts, so the service comes back without internet access.
+            - name: whisper-cache
+              mountPath: /root/.cache/faster-whisper
           livenessProbe:
             httpGet:
               path: /healthz
@@ -48,6 +71,11 @@ spec:
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 5
+      volumes:
+        - name: whisper-cache
+          hostPath:
+            path: /var/lib/voice/faster-whisper
+            type: DirectoryOrCreate
 
 ---
 apiVersion: v1

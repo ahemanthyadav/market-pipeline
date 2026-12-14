@@ -62,8 +62,8 @@ flowchart TB
             DNS["Pi-hole v6.4.3 + unbound"]
         end
 
-        subgraph PI2["pi2 · CONTROL-PLANE · 1 GB · fragile<br/>(cordoned: node.kubernetes.io/unschedulable)"]
-            API["k3s-server v1.36.4+k3s1<br/>kine/sqlite — CronJob scheduling"]
+        subgraph PI2["pi2 · worker · 1 GB · was control plane (moved to minipc/N100 2026-11-16)<br/>(uncordoned)"]
+            W2["floating CronJobs fallback · CPU ingestion"]
         end
 
         subgraph PI1["pi1 · worker · 1 GB + 233 GB SSD"]
@@ -366,7 +366,7 @@ flowchart LR
 | Image | Node(s) | Used by |
 |-------|---------|---------|
 | `local/marketdata-light:v1` | TX2 + pi1/pi3 | headline-ner, sentiment-scorer (TX2 only via taint), rbi-fetcher, factors-fetcher, news-fetcher, etc. |
-| `local/marketdata-data:v8` | pi1/pi3 (+ tarball on TX2) | all unpinned CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, screener chain, fundamentals, metrics, report, valuation, ...) |
+| `local/marketdata-data:v11` | pi1/pi2/pi3 (+ tarball on TX2) | all unpinned CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, screener chain, fundamentals, metrics, report, valuation, ...) |
 | `local/marketdata-ml:v1` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
 | `local/marketview:v14` | pi1 | marketview web app |
