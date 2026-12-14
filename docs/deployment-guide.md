@@ -4,7 +4,7 @@
 > cluster, validated, documented". This is the wrapper; the copy-paste depth
 > lives in the ops manual (§6 image cycle, §7 health checklist, §8 recovery)
 > and the skills (`cluster-mutation`, `canary-validate`, `commit-and-changelog`).
-> **Last verified: 2026-11-19** (marketdata-data v11 + telegram-digest v44 rollout, end to end).
+> **Last verified: 2026-12-14** (marketdata-data v15 + telegram-digest v47 rollout, end to end).
 
 ## 0. What "deploy" means here
 

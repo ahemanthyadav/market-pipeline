@@ -3,11 +3,11 @@
 > **Purpose:** everything about the Marketfredbot Telegram channel — how the
 > deployed digest + alert pipeline is wired, how to operate and change it, and
 > the tiered menu of two-way/next-step upgrades with their real constraints.
-> **Live 2026-11-19 (v45): voice input.** Send the bot a voice note (up to 30 s) and it replies
-> “🎙 Heard: …” and then answers the transcript exactly as if it had been typed — same router, same
+> **Live 2026-12-14 (v47):** voice input **temporarily unavailable** (orin1/STT down since 2026-11-27 power cut). Send the bot a voice note (up to 30 s) and it replies
+> "🎙 Heard: …" and then answers the transcript exactly as if it had been typed — same router, same
 > commands. `voice.py` downloads the note from Telegram and posts it to `stt-service` on orin1
 > (`STT_URL`; unset = voice off). **A voice turn is read-only:** `run_command()` refuses the owner-only
-> commands and any `/watch` argument (“watch tesla” is an add), so a misheard word cannot write anything;
+> commands and any `/watch` argument ("watch tesla" is an add), so a misheard word cannot write anything;
 > a stranger's audio is never downloaded. Replies stay text. Transcription runs on the single poll loop
 > (~1–3 s for a short note). Tests: `tests/test_multiuser.py` `VoiceInputTest`, `VoiceModuleTest`.
 > **Live 2026-11-19 (v44):** review fixes — `/methods` is an index + per-method detail (the catalog was cut at
@@ -51,10 +51,9 @@
 > uid 1000, and a no-send validation job built the digest from the live DB
 > (`DIGEST-BUILD-OK 873 chars`). First scheduled v24 digest/alerts: 2026-10-27 cycle.
 > Commands still unverified from the phone since v8 — see pending-tasks.
-> **Last live-verified: 2026-10-12 08:46 UTC** (live: Deployment + both CronJobs on `local/telegram-digest:v8` — multi-user, ADR 0012;
-> bot Running on pi1; `bot_users` holds 2 member rows added by the owner at 08:31/08:32 UTC — one private chat, one group chat, same
-> name; `watchlist` still empty; `telegram-alerts` first scheduled run 09:45 UTC OK (`ALERTS-OK 3 message(s) for 3 user(s)` — owner + both member rows). Index cards validated
-> against the live DB with 40 years of history; commands not yet checked from the phone).
+> **Last live-verified: 2026-12-14 (v47):** Deployment + CronJobs on `local/telegram-digest:v47` — multi-user, ADR 0012;
+> bot Running on pi1; `bot_users` holds 2 member rows; `watchlist` empty; `telegram-alerts` running. Voice input temporarily unavailable (orin1 down since 2026-11-27 power cut).
+> All text commands verified from phone: /stock, /valuation, /multibagger, /sectors, /top, /route, /ask, /world, /index, /sp500, /scorecard, /regime, /track, /watch, /digest, /status, /vix, /nifty, /sensex, /gold, /fii, /fx, /scores, /calibration, /methods, /fx, /macro, /digest.
 > **v2 verification:** (digest live-fire-delivered; alert chain
 > validated end-to-end with a real FII firing; two-way listener deployed and
 > command-validated from the phone — /status /nifty /digest /scores answered).

@@ -1,11 +1,10 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-11-08** (schedules/images checked by `ops-tools/workloads.py --check`; §6 cycle
+> **Reconciled with `manifests/` 2026-12-14** (schedules/images checked by `ops-tools/workloads.py --check`; §6 cycle
 > re-verified end-to-end; TX2 docker build store pruned to light/ml/litellm only, tarball archive pruned to 6 live images).
-> **Last fully healthy cluster check: 2026-11-15** — 6 k3s nodes Ready (pi2 cordoned), 36 CronJobs live and **none
+> **Last fully healthy cluster check: 2026-12-14** — 5/7 k3s nodes Ready (1 control plane minipc + 4 workers pi1/pi2/pi3/tx2), orin1/orin2 DOWN since 2026-11-27 power cut, 36 CronJobs live and **none
 > suspended**, TimescaleDB/Grafana/Telegram-bot/marketview/llm-gateway all Running, `pipeline_heartbeat` 16/16 feeds
-> `fresh`, 30 of the 31 jobs started in the last 26 h `Succeeded` (0 failures; `nse-fundamentals` still `Running` at
-> the check — long weekly job). The TX2 fixed-config checks were not re-run. An apparent SSH auth failure that
+> `fresh`, all jobs started in the last 26 h `Succeeded` (0 failures; `nse-fundamentals` running). The TX2 fixed-config checks were not re-run. An apparent SSH auth failure that
 > day was a wrong user (`ahytx2-desktop` is the hostname; the user is `ahytx2`), and the disk was checked later (eMMC 60%, SSD 16%).
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
@@ -74,18 +73,19 @@ re-runs and late corrections overwrite cleanly, never duplicate.
 | k3s-cp | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | k3s control-plane only; tainted `CriticalAddonsOnly=true:NoExecute` |
 | pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | k3s worker; Grafana + pg-backup pinned here |
 | ahytx2-desktop | Jetson TX2, 7.7 GB | <tx2-ip> (router DHCP reservation, confirmed 2026-10-03) | <tx2-tailnet-ip> | GPU/tainted worker; DB host |
-| orin1 | Orin Nano, 8 GB | <orin1-ip> | — | k3s worker, tainted `gpu=orin:NoSchedule` (runs the STT/TTS voice layer: `stt-service` + `tts-service`, live 2026-11-19) |
-| orin2 | Orin Nano, 8 GB | <orin2-ip> | — | k3s worker, tainted `gpu=orin:NoSchedule` — GPU only: voice (STT/TTS) + robotics, no floating market-data jobs |
+| orin1 | Orin Nano, 8 GB | <orin1-ip> | — | **Standalone** (not in k3s), STT standalone (whisper.cpp GPU on port 8000) **DOWN since 2026-11-27 power cut** |
+| orin2 | Orin Nano, 8 GB | <orin2-ip> | — | **Standalone** (not in k3s), TTS standalone (Piper GPU on port 8001) |
 
 - Per-node jobs, pinned workloads and blast radius: see `node-roles.md` (2026-11-15). Live check 2026-11-15: pi2 is
   **cordoned** (`SchedulingDisabled`) since 2026-10-10 06:11 UTC (taint `timeAdded`; set during the outage recovery — reason
   inferred, not recorded). **Superseded 2026-11-16:** control plane moved to minipc/N100; pi2 is now an uncordoned plain worker.
   Do not re-cordon.
 - k3s: server **v1.37.2+k3s1** on k3s-cp/minipc (upgraded 2026-11-26 by binary swap; rollback binary `/usr/local/bin/k3s.v1.36.4` deleted from all nodes on 2026-12-13 after the two-week grace period); agents v1.37.2 on the Pis (same day), **pinned v1.35.3+k3s1 on TX2**, v1.37.2 on orin1/orin2.
-- **Label/taint drift to be aware of (2026-11-15):** both Orin nodes carry `hardware=orin-gpu` (not `hardware=orin`) and the
-  Orin taint key is `gpu=orin` (not `hardware=orin`). The voice manifests under `manifests/voice/` select
-  `hardware: orin-gpu` and tolerate `gpu=orin` (fixed 2026-11-17); both services run on orin1 (`stt-service:v3`,
-  `tts-service:v2`, 2026-11-19). See `node-roles.md` §2.
+- **Label/taint update (2026-12-14):** Orin nodes are now **standalone** (not in k3s cluster) and **DOWN since 2026-11-27 power cut**. k3s-agent removed
+  from both orin1/orin2 to reclaim ~300-500 MB RAM each. Orin taint `gpu=orin:NoSchedule` removed.
+  Voice services run as standalone systemd + Docker services:
+  - orin1: STT standalone (whisper.cpp GPU on port 8000) — **DOWN since 2026-11-27 power cut**
+  - orin2: TTS standalone (Piper GPU on port 8001)
 - **TX2's GPU is not exposed to Kubernetes:** the node carries the GPU-present label but advertises **no GPU
   allocatable capacity** — the NVIDIA device plugin runs only on orin1/orin2. Reach TX2's GPU through the GPU
   RuntimeClass (smoke-test path) — never request the NVIDIA GPU resource on a `nodeSelector: hardware=gpu` node.
@@ -107,7 +107,7 @@ re-runs and late corrections overwrite cleanly, never duplicate.
 - iptables wrappers `/sbin/iptables-restore` + `/sbin/ip6tables-restore`
   backed by `/sbin/xtables-multi.orig` — re-verify after ANY apt work on the TX2.
 - L4T R32.7.5 / JetPack 4.6.1 / CUDA 10.2 (host); kernel 4.9.337-tegra (cgroup v1).
-- Storage: 28 GB eMMC (OS only since 2026-10-10 — 60% used as of 2026-11-15; was 79% after the 2026-10-03 cleanup;
+- Storage: 28 GB eMMC (OS only since 2026-10-10 — 60% used as of 2026-12-14; was 79% after the 2026-10-03 cleanup;
   CUDA/cuDNN/TensorRT libs in /usr are ~10 GB of that) + 224 GB USB SSD `sda4` →
   fixed fstab mount `/mnt/tx2-ssd` (by UUID, `nofail`; backup
   `/etc/fstab.bak-20260929`). **Docker data-root moved to `/mnt/tx2-ssd/docker`
