@@ -1201,9 +1201,9 @@ class ValuationWatchTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         line = lines[0]
         self.assertIn("Cheap &amp; Co &lt;L&gt;", line)          # escaped
-        self.assertIn("fair <b>140.00</b> vs close 100.00 (+40%", line)
-        self.assertIn("5/6 methods above close", line)
-        self.assertIn("rank <b>#12</b>", line)
+        self.assertIn("Fair value: <b>140.00</b> vs close 100.00 (+40%)", line)
+        self.assertIn("Methods: 5/6 above close", line)
+        self.assertIn("Rank: #12 in SP500", line)
         self.assertIn("Financials", line)
         self.assertIn("not advice", line)
 
@@ -1473,8 +1473,8 @@ class ValuationCommandTest(unittest.TestCase):
 
     def test_practitioner_and_academic_medians(self):
         text = stocks.valuation_text(self.db(), "pltr")
-        self.assertIn("Practitioner median <b>106.00</b> (8m)", text)
-        self.assertIn("Academic median <b>110.00</b> (7m)", text)
+        self.assertIn("<b>Practitioner median</b> 106.00 (8m)", text)
+        self.assertIn("<b>Research-Backed median</b> 110.00 (7m)", text)
         self.assertIn("Discount rate 9.5%", text)
         self.assertIn("growth used 6.0%", text)
 
@@ -1483,12 +1483,12 @@ class ValuationCommandTest(unittest.TestCase):
         self.assertIn("<b>Practitioner methods</b>", text)
         self.assertIn("<b>Research-Backed methods</b>", text)
         # Graham 110 > close 100 → flagged above close
-        self.assertIn("Graham sqrt(22.5×EPS×BVPS): 110.00 ↑above close", text)
+        self.assertIn("Graham sqrt(22.5×EPS×BVPS) 110.00 ↑above close", text)
         # FCF yield 90 < close 100 → not flagged
-        self.assertIn("FCF yield perpetuity: 90.00", text)
+        self.assertIn("FCF yield perpetuity 90.00", text)
         self.assertNotIn("FCF yield perpetuity: 90.00 ↑above close", text)
-        self.assertIn("Damodaran FCFF: 102.00 ↑above close", text)
-        self.assertIn("Buyback + Div DDM: 104.00 ↑above close", text)
+        self.assertIn("Damodaran FCFF     102.00 ↑above close", text)
+        self.assertIn("Buyback + Div DDM  104.00 ↑above close", text)
         self.assertIn("not advice", text.lower())
 
     def test_null_upside_and_counts_do_not_crash(self):

@@ -1082,42 +1082,45 @@ def valuation_text(q, arg):
 
     when = f"{ts:%d %b} close" if ts is not None else "close"
     out += ["", f"<b>{num(close)} {esc(currency or '')}</b>  <i>{when}</i>"]
-    # upside_pct is NULL when the close is missing/zero, and the counts can be NULL on
-    # an old row: say so instead of crashing the handler on a format spec.
+
     gap = f"{upside_pct:+.1f}% vs close" if upside_pct is not None else "gap vs close n/a"
     out.append(
         f"<b>Fair value</b> {num(fair_value)}  ({gap})  "
         f"<i>{methods or 0} method(s) produced a value · "
         f"{methods_above_close or 0} above close</i>")
+
     if practitioner_fair_value is not None and academic_fair_value is not None:
         out.append(
-            f"Practitioner median <b>{num(practitioner_fair_value)}</b> "
+            f"<b>Practitioner median</b> {num(practitioner_fair_value)} "
             f"({practitioner_methods}m) · "
-            f"Academic median <b>{num(academic_fair_value)}</b> ({academic_methods}m)")
+            f"<b>Research-Backed median</b> {num(academic_fair_value)} "
+            f"({academic_methods}m)")
+
     if discount_rate is not None:
         gtxt = f"{growth_used * 100:.1f}%" if growth_used is not None else "n/a"
         out.append(
             f"<i>Discount rate {discount_rate * 100:.1f}% · growth used "
             f"{gtxt} (ADR 0026 assumptions)</i>")
+
     if valuation_dispersion_pct is not None:
         out.append(
-            f"<i>Method disagreement: IQR {num(valuation_iqr)} · "
-            f"MAD {num(valuation_mad)} · range {num(valuation_min)}–{num(valuation_max)} · "
-            f"dispersion {valuation_dispersion_pct:.0%} of median</i>")
+            f"<i>Range {num(valuation_min)}–{num(valuation_max)} · "
+            f"dispersion {valuation_dispersion_pct:.0%}</i>")
 
-    for lens in ("Practitioner", "Research-Backed"):
-        lines = []
+    # Method listings grouped by lens — label/value blocks for phone readability
+    for lens_name in ("Practitioner", "Research-Backed"):
+        out.append("")
+        out.append(f"<b>{lens_name} methods</b>")
         for col, label, method_lens in VALUATION_METHODS:
-            if method_lens != lens:
+            if method_lens != lens_name:
                 continue
             v = vals.get(col)
             mark = " ↑above close" if col in above_close else ""
-            lines.append(f"{label}: {num(v)}{mark}")
-        out.append(f"<b>{lens} methods</b>")
-        out += lines
+            out.append(f"{label:<18} {num(v)}{mark}")
 
-    out += ["<i>All 15 methods from v_latest_valuations; fair_value is the median of the "
-            "methods that produced a number. Descriptive only — not advice.</i>"]
+    out += ["<i>All 15 methods from v_latest_valuations; fair_value is the "
+            "median of the methods that produced a number. "
+            "Descriptive only — not advice.</i>"]
     return "\n".join(line for i, line in enumerate(out) if line or i == 2)
 
 
@@ -2512,14 +2515,16 @@ def alert_valuation(q, now=None):
         _sym, rank, comp, name, sector, note = ctx[sym]
         fam_count = len(fam_by_sym.get(sym, set()))
         disp_txt = f", dispersion {disp:.0%}" if disp is not None else ""
-        reason = (f"fair <b>{num(fair)}</b> vs close {num(close)} ({up:+.0f}%, "
-                  f"{above}/{nm} methods above close, {fam_count} families); "
-                  f"screener rank <b>#{rank}</b> in {esc(uni)}, composite {num(comp, 0)}"
-                  f"{disp_txt}")
-        lens = f" {esc(sector)}: <i>{esc(note)}</i>." if note else ""
-        lines.append(f"🟢 <b>{esc(name)}</b> ({esc(bare(sym))}) entered the "
-                     f"valuation watch — {reason}.{lens} "
-                     f"<i>ADR 0026 — not advice.</i>")
+        entry = [
+            f"🟢 <b>{esc(name)}</b> ({esc(bare(sym))}) entered valuation watch",
+            f"Fair value: <b>{num(fair)}</b> vs close {num(close)} ({up:+.0f}%)",
+            f"Methods: {above}/{nm} above close · {fam_count} families{disp_txt}",
+            f"Rank: #{rank} in {esc(uni)} · Composite {num(comp, 0)}",
+        ]
+        if note:
+            entry.append(f"Sector: {esc(sector)} — <i>{esc(note)}</i>.")
+        entry.append("<i>ADR 0026 — not advice.</i>")
+        lines.append("\n".join(entry))
     return lines
 
 
@@ -2554,13 +2559,15 @@ def sectors_card(q, text=""):
         body.append(f"{clip(sector, width):<{width}} {n:>3} "
                     f"{'–' if pe is None else num(pe, 1 if abs(pe) < 1000 else 0):>6} "
                     f"{f'{up:+.0f}%' if up is not None else '–':>6}")
-    return (f"<b>Sectors — {universe}</b>  <i>median fair-value gap, ADR 0026</i>\n"
-            f"<pre>{esc(chr(10).join(body))}</pre>\n"
-            f"<i>Practitioner vs Academic lens: table ranks by Practitioner intrinsic upside "
-            f"(10-method DCF/Graham/Peer median); Academic sector research (Moskowitz &amp; Grinblatt "
-            f"1999 Industry Momentum + Novy-Marx 2013 Profitability) requires positive 6m/12m trend "
-            f"and high ROE to confirm cheap sectors are not value traps. "
-            f"Lens per sector: /stock &lt;symbol&gt; shows what matters. Not advice.</i>")
+    out = [
+        f"<b>Sectors — {universe}</b>  <i>median fair-value gap (ADR 0026)</i>",
+        f"<pre>{esc(chr(10).join(body))}</pre>",
+        "",
+        "<i>Table ranks by Practitioner intrinsic upside (10-method median). "
+        "Academic lens needs positive 6m/12m trend + high ROE to confirm value sectors. "
+        "Lens per sector: /stock &lt;symbol&gt; shows what matters. Not advice.</i>",
+    ]
+    return "\n".join(out)
 
 
 def alert_sections(q, now=None, chat_id=None):
