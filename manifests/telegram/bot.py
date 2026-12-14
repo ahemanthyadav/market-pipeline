@@ -153,34 +153,51 @@ def cmd_route(text: str, chat: str = None) -> str:
 def _help_text() -> str:
     return (
         "<b>Marketfredbot</b> — read-only commands "
-        "(type them, or send a short voice note: “TCS price”):\n"
+        "(type them, or send a short voice note: “TCS price”):\n\n"
+        "<b>Questions &amp; Intelligence</b>\n"
+        "/ask <i>question</i> — question answered from stored facts only (numbers checked); AI off → facts table\n"
+        "/route <i>natural language</i> — natural-language → command (e.g. <code>/route tcs price</code>)\n\n"
+        "<b>Stocks &amp; Analysis</b>\n"
+        "/stock <i>symbol</i> — price, trend, score, valuation, news for one stock\n"
+        "/valuation <i>symbol</i> — all 15 intrinsic valuation methods, fair value + upside\n"
+        "/top <i>factor</i> <i>universe</i> — best by value|quality|growth|momentum|risk (nifty|sp500|sp400|sp600|microcap)\n"
+        "/multibagger <i>universe</i> — small, fast-growing, high-return candidates\n"
+        "/sectors <i>universe</i> — sector medians + fair-value gap (ADR 0026)\n"
+        "/news <i>symbol</i> — tagged headlines + sentiment\n\n"
+        "<b>Market Overview</b>\n"
+        "/world <i>region</i> — all world indices: day, 1m, YTD (/world asia)\n"
+        "/index <i>name</i> — one index in depth: 1w–1y, 52w range, trend, RSI\n"
+        "/sp500 — S&amp;P 500 in depth: close, trend, median P/E/P/B, market cap\n"
+        "/world — all world indices: close, day, 1m, YTD\n"
+        "/nifty · /sensex · /gold — close, day, YTD, 52w range, trend\n"
+        "/vix — VIX + India VIX\n"
+        "/fx — USD/INR and other currency pairs\n"
+        "/macro — gold in INR, yield spreads, FII vs Nifty\n\n"
+        "<b>Screening &amp; Tracking</b>\n"
+        "/scores — screener top-5 today\n"
+        "/multibagger <i>universe</i> — small, fast-growing, high-return candidates\n"
+        "/movers — entered / left the screener top-20\n"
+        "/track — how the screener's picks have done\n"
+        "/regime — breadth / trend / momentum traffic light\n"
+        "/earnings — upcoming earnings: watchlist + core top-25\n"
+        "/scorecard — have the system's picks worked? (ADR 0028)\n"
+        "/calibration — factor ICs, archetype returns, MB gate margins, shrunk weights\n"
+        "/methods — valuation &amp; scientific method catalog — formulas + sources\n\n"
+        "<b>Watchlist &amp; Alerts</b>\n"
+        "/watch — YOUR watchlist + holdings P&amp;L (add/rm); private to this chat\n"
+        "/digest — your daily digest on demand\n"
+        "/track — how the screener's picks have done\n\n"
+        "<b>System &amp; Pipeline</b>\n"
         "/status — pipeline heartbeat freshness\n"
+        "/fii — latest FII/DII net + 5-session FII trend\n"
         "/vix — VIX + India VIX\n"
         "/nifty · /sensex · /gold — close, day, YTD, 52w range, trend\n"
-        "/fii — latest FII/DII net + 5-session FII trend\n"
-        "/scores — screener top-5 today\n"
-        "/stock TCS — price, trend, score, valuation, news for one stock\n"
-        "/news TCS — tagged headlines + sentiment\n"
-        "/ask TCS outlook — question answered from stored facts only (numbers checked); AI off → facts table\n"
-        "/top growth sp500 — best by value|quality|growth|momentum|risk "
-        "(universes: nifty, sp500, sp400, sp600, microcap)\n"
-        "/multibagger sp500 — small, fast-growing, high-return candidates\n"
-        "/movers — who entered/left the screener top-20\n"
-        "/sectors sp500 — sector medians + fair-value gap (ADR 0026)\n"
-        "/track — how the screener's picks have done\n"
-        "/regime — breadth / trend / momentum traffic light per market\n"
-        "/earnings — upcoming dates: your watchlist + core top-25s\n"
-        "/scorecard — have the system's picks worked? (ADR 0028)\n"
-        "/watch — YOUR watchlist + holdings P&amp;L (add/rm); private to this chat\n"
-        "/world — every index: close, day, 1m, YTD (/world asia)\n"
-        "/index nikkei — one index in depth: 1w–1y, 52w range, trend, RSI\n"
-        "/sp500 — S&P 500: close, trend, median P/E/P/B, market cap\n"
-        "/valuation PLTR — all 15 intrinsic valuation methods, fair value + upside\n"
-        "/calibration — factor ICs, archetype excess returns, MB gate margins, shrunk weights\n"
-        "/methods — method catalog; /methods graham for formula + source\n"
-        "/fx — USD/INR and the other pairs\n"
-        "/macro — gold in INR, yield spreads, FII vs Nifty\n"
-        "/digest — your daily digest on demand\n"
+        "/fii — latest FII/DII net + 5-session FII trend\n\n"
+        "<b>Utilities</b>\n"
+        "/methods — valuation &amp; scientific method catalog — formulas + sources\n"
+        "/calibration — factor ICs, archetype returns, MB gate margins, shrunk weights\n"
+        "/route <i>natural language</i> — natural-language → command\n"
+        "/help — All commands\n\n"
         "Daily digest: 08:00 IST · change alerts after the screener run (shared screener "
         "changes + your own watchlist)\n"
         "AI: append <code>ai</code>, <code>explain</code>, <code>why</code> or <code>?</code> to any command "
@@ -726,8 +743,9 @@ def poll_forever() -> None:
 
 
 MENU = [
+    ("ask", "Question answered from stored facts only — /ask TCS outlook"),
     ("stock", "Price, trend, score, valuation, news — /stock TCS"),
-    ("watch", "Your watchlist + holdings P&L (add / rm)"),
+    ("news", "Tagged headlines + sentiment — /news TCS"),
     ("top", "Best by factor — /top growth sp500"),
     ("multibagger", "Small, fast-growing, high-return candidates"),
     ("movers", "Entered / left the screener top-20"),
@@ -736,8 +754,6 @@ MENU = [
     ("scorecard", "Have the system's picks worked? (ADR 0028)"),
     ("regime", "Breadth / trend / momentum traffic light"),
     ("track", "How the screener's picks have done"),
-    ("news", "Tagged headlines + sentiment — /news TCS"),
-    ("ask", "Question answered from stored facts only — /ask TCS outlook"),
     ("world", "All world indices: day, 1m, YTD — /world asia"),
     ("index", "One index in depth — /index nikkei"),
     ("sp500", "S&P 500 in depth — close, trend, median P/E/P/B, cap"),
@@ -756,6 +772,7 @@ MENU = [
     ("fii", "FII/DII net flows"),
     ("help", "All commands"),
     ("route", "Natural-language → command: /route tcs price"),
+    ("watch", "Your watchlist + holdings P&L (add / rm)"),
 ]
 
 
