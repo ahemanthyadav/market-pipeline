@@ -19,7 +19,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: backfill
-          image: local/marketdata-data:v12
+          image: local/marketdata-data:v13
           imagePullPolicy: Never
           command: ["python", "/scripts/fx-backfill.py"]
           env:
