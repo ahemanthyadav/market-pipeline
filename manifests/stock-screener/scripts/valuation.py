@@ -75,6 +75,12 @@ AAA_SPREAD = 1.0                                # AAA-corporate proxy over the 1
 RR_CAP = 0.9                                    # reinvestment-rate ceiling (Damodaran FCFF)
 MIN_CORE_METHODS = 3                            # minimum core methods for a fair_value
 
+HIST_METRICS = ("total_revenue", "eps", "dividends_paid", "ocf", "capex",
+                "operating_income", "fcf", "gross_profit", "shares_outstanding",
+                "total_assets", "net_income", "total_debt", "current_assets",
+                "current_liabilities")
+MIN_CORE_METHODS = 3                            # minimum core methods for a fair_value
+
 # Rates are per MARKET, not per universe (ADR 0029: five universes, two markets).
 FALLBACK_10Y = {"US": 4.5, "IN": 7.0}
 TENOR = {"US": "DGS10", "IN": "IN_GS_10Y"}
@@ -542,7 +548,7 @@ def value_one(d, hist, medians, styles, weights, rates):
         out["upside_pct"] = None
 
     # ── Dispersion statistics ──
-    if len(core_vals) >= 2:
+    if out["fair_value"] is not None:
         sorted_vals = sorted(core_vals)
         n = len(sorted_vals)
         q1 = sorted_vals[n // 4]
