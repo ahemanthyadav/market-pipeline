@@ -1185,8 +1185,8 @@ class ValuationWatchTest(unittest.TestCase):
 
     @staticmethod
     def cand(ts, sym, close=100.0, fair=140.0, up=40.0, methods=6, above=5,
-             universe="SP500"):
-        return (ts, sym, universe, close, fair, up, methods, above)
+             universe="SP500", dispersion=0.10):
+        return (ts, sym, universe, close, fair, up, methods, above, dispersion)
 
     def db(self, cands, ctx, earnings=()):
         return FakeDB([("FROM v_valuations_recent", cands),
@@ -1458,6 +1458,7 @@ class ValuationCommandTest(unittest.TestCase):
                                           110.0, 105.0, 90.0, 120.0, 95.0,
                                           100.0, 108.0, 115.0, 102.0, 130.0,
                                           108.0, 8.0, 15, 0.095, 0.06,
+                                          5.0, 2.0, 95.0, 120.0, 0.05,   # dispersion: iqr, mad, min, max, pct
                                           7, 99.0, 103.0, 107.0,
                                           101.0, 104.0, 106.0, 8,
                                           110.0, 7, 108.0, 15)])])
@@ -1494,7 +1495,7 @@ class ValuationCommandTest(unittest.TestCase):
         """upside_pct is NULL when the close is missing: the handler used to raise."""
         row = list(self.db().answers[1][1][0])
         row[13] = None      # upside_pct
-        row[17] = None      # methods_above_close
+        row[22] = None      # methods_above_close (shifted by 5 dispersion columns)
         db = FakeDB([("upper(symbol) = ANY", [self.ROW]),
                      ("FROM v_latest_valuations", [tuple(row)])])
         text = stocks.valuation_text(db, "pltr")

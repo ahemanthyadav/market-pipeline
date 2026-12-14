@@ -1011,7 +1011,7 @@ def valuation_text(q, arg):
         return problem
     symbol, name, sector, universe, currency = row
 
-    # Schema 25 added ev_ebitda_peer + dual-lens columns to stock_valuations
+    # Schema 25 + key 28 added dispersion + dual-lens columns to stock_valuations
     # and re-created v_latest_valuations to expose them. If Schema 25 hasn't
     # been applied yet, fall back to the pre-Schema 25 column set so the
     # command still works (Schema 25 methods show as n/a).
@@ -1020,10 +1020,11 @@ def valuation_text(q, arg):
             "SELECT ts, close, graham, peer_multiple, fcf_yield, dcf, ddm, epv, "
             "residual_income, peg_lynch, damodaran_fcff, graham_growth, "
             "fair_value, upside_pct, methods, discount_rate, growth_used, "
-            "methods_above_close, ev_ebitda_peer, owner_earnings, easton_mpeg, "
-            "intangible_ri, total_payout_ddm, practitioner_fair_value, "
-            "practitioner_methods, academic_fair_value, academic_methods, "
-            "all_fair_value, all_methods "
+            "valuation_iqr, valuation_mad, valuation_min, valuation_max, "
+            "valuation_dispersion_pct, methods_above_close, "
+            "ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri, "
+            "total_payout_ddm, practitioner_fair_value, practitioner_methods, "
+            "academic_fair_value, academic_methods, all_fair_value, all_methods "
             "FROM v_latest_valuations WHERE symbol = %s",
             (symbol,),
         )
@@ -1049,15 +1050,18 @@ def valuation_text(q, arg):
     (ts, close, graham, peer_multiple, fcf_yield, dcf, ddm, epv,
      residual_income, peg_lynch, damodaran_fcff, graham_growth,
      fair_value, upside_pct, methods, discount_rate, growth_used,
-     methods_above_close) = row[:18]
+     valuation_iqr, valuation_mad, valuation_min, valuation_max,
+     valuation_dispersion_pct, methods_above_close) = row[:23]
     if schema25:
         (ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri,
          total_payout_ddm, practitioner_fair_value, practitioner_methods,
-         academic_fair_value, academic_methods, all_fair_value, all_methods) = row[18:]
+         academic_fair_value, academic_methods, all_fair_value, all_methods) = row[23:]
     else:
         ev_ebitda_peer = owner_earnings = easton_mpeg = intangible_ri = None
         total_payout_ddm = practitioner_fair_value = practitioner_methods = None
         academic_fair_value = academic_methods = all_fair_value = all_methods = None
+        valuation_iqr = valuation_mad = valuation_min = valuation_max = None
+        valuation_dispersion_pct = None
 
     head = [f"<b>{esc(name)}</b>",
             f"{esc(symbol)} · {esc(sector or 'n/a')} · {esc(universe)}"]
@@ -1095,6 +1099,11 @@ def valuation_text(q, arg):
         out.append(
             f"<i>Discount rate {discount_rate * 100:.1f}% · growth used "
             f"{gtxt} (ADR 0026 assumptions)</i>")
+    if valuation_dispersion_pct is not None:
+        out.append(
+            f"<i>Method disagreement: IQR {num(valuation_iqr)} · "
+            f"MAD {num(valuation_mad)} · range {num(valuation_min)}–{num(valuation_max)} · "
+            f"dispersion {valuation_dispersion_pct:.0%} of median</i>")
 
     for lens in ("Practitioner", "Research-Backed"):
         lines = []
@@ -2396,19 +2405,40 @@ def alert_common(q, now=None):
 
 
 # Valuation-watch gates (ADR 0026 amendment, owner-approved 2026-10-26).
-VAL_MIN_UPSIDE = 25.0     # median-fair-value upside, percent
-VAL_MIN_METHODS = 4       # methods that produced a number
-VAL_MIN_ABOVE = 3         # methods INDIVIDUALLY above the close (agreement)
-VAL_MAX_RANK = 50         # screener quality gate
-VAL_MAX_LINES = 5         # per run, across both universes
+VAL_MIN_UPSIDE = 25.0      # median-fair-value upside, percent
+VAL_MIN_METHODS = 4        # methods that produced a number
+VAL_MIN_ABOVE = 3          # methods INDIVIDUALLY above the close (agreement)
+VAL_MIN_FAMILIES = 2       # distinct method families must agree (P0: correlated-method guard)
+VAL_MAX_RANK = 50          # screener quality gate
+VAL_MAX_LINES = 5          # per run, across both universes
 VAL_EARNINGS_GAP_DAYS = 3  # suppress entries reporting within N days
+VAL_MAX_DISPERSION_PCT = 0.50  # IQR/median above this = too much disagreement to alert
 
 # ADR 0032 contract: the agreement count (methods_above_close) and the 4-day
 # bound live INSIDE v_valuations_recent — one definition for bot/UI/reports.
 VAL_CAND_SQL = (
     "SELECT ts, symbol, universe, close, fair_value, upside_pct, methods, "
-    "methods_above_close FROM v_valuations_recent "
+    "methods_above_close, valuation_dispersion_pct FROM v_valuations_recent "
     "WHERE upside_pct >= %s AND methods >= %s ORDER BY ts DESC")
+
+# Method → valuation family (ADR 0026 amendment: family diversity guard).
+METHOD_FAMILIES = {
+    "graham": "earnings_growth",
+    "graham_growth": "earnings_growth",
+    "peg_lynch": "earnings_growth",
+    "peer_multiple": "relative_valuation",
+    "ev_ebitda_peer": "relative_valuation",
+    "fcf_yield": "cash_flow",
+    "dcf": "cash_flow",
+    "owner_earnings": "cash_flow",
+    "damodaran_fcff": "cash_flow",
+    "epv": "accounting_valuation",
+    "residual_income": "accounting_valuation",
+    "intangible_ri": "accounting_valuation",
+    "ddm": "distribution_valuation",
+    "total_payout_ddm": "distribution_valuation",
+    "easton_mpeg": "forward_expectations",
+}
 
 VAL_CTX_SQL = (
     "SELECT s.symbol, s.rank, s.composite, c.name, c.sector, st.note "
@@ -2423,8 +2453,9 @@ VAL_CTX_SQL = (
 def alert_valuation(q, now=None):
     """Valuation-watch lines: a name ENTERING the high-agreement value set —
     screener rank <= 50 AND fair-value upside >= 25% with >= 4 methods, >= 3 of
-    them individually above the close (ADR 0026 amendment: deterministic data
-    echo with the reasoning in the line; clearly labelled, never advice).
+    them individually above the close, >= 2 distinct method families agreeing,
+    and dispersion below threshold (ADR 0026 amendment: deterministic data echo
+    with the reasoning in the line; clearly labelled, never advice).
     Stateless like every alert here: compares today's valuation run with the
     previous one, so a name alerts once on entry, not daily."""
     try:
@@ -2438,9 +2469,35 @@ def alert_valuation(q, now=None):
     latest = max(r[0] for r in rows)
     if not is_fresh(latest, now):
         return []
-    today = {r[1]: r for r in rows if r[0] == latest and r[7] >= VAL_MIN_ABOVE}
-    prior = {r[1] for r in rows if r[0] != latest and r[7] >= VAL_MIN_ABOVE}
+    # r = (ts, symbol, universe, close, fair_value, upside_pct, methods,
+    #      methods_above_close, valuation_dispersion_pct)
+    today = {r[1]: r for r in rows
+             if r[0] == latest and r[7] >= VAL_MIN_ABOVE
+             and (r[8] is None or r[8] <= VAL_MAX_DISPERSION_PCT)}
+    prior = {r[1] for r in rows
+             if r[0] != latest and r[7] >= VAL_MIN_ABOVE
+             and (r[8] is None or r[8] <= VAL_MAX_DISPERSION_PCT)}
     entered = [s for s in today if s not in prior]
+    if not entered:
+        return []
+    # Family-diversity guard: count distinct families among valid core methods.
+    # Degrades gracefully if the audit table isn't available yet (no family data
+    # means we can't enforce the guard, so we don't filter).
+    fam_by_sym = {}
+    fam_available = False
+    try:
+        fam_rows = q(
+            "SELECT symbol, method_key FROM stock_valuation_methods "
+            "WHERE ts = %s AND valid AND symbol = ANY(%s)",
+            (latest, entered))
+        fam_available = True
+        for sym_, mk in fam_rows:
+            fam_by_sym.setdefault(sym_, set()).add(METHOD_FAMILIES.get(mk, "other"))
+    except Exception:  # table not yet created — skip family guard
+        pass
+    if fam_available:
+        entered = [s for s in entered
+                   if len(fam_by_sym.get(s, set())) >= VAL_MIN_FAMILIES]
     if not entered:
         return []
     ctx = {r[0]: r for r in q(VAL_CTX_SQL, (entered, VAL_MAX_RANK))}
@@ -2451,13 +2508,14 @@ def alert_valuation(q, now=None):
     ctx = {s: r for s, r in ctx.items() if s not in reporting}
     lines = []
     for sym in sorted(ctx, key=lambda s: -today[s][5])[:VAL_MAX_LINES]:
-        _ts, _s, uni, close, fair, up, nm, above = today[sym]
+        _ts, _s, uni, close, fair, up, nm, above, disp = today[sym]
         _sym, rank, comp, name, sector, note = ctx[sym]
-        # The rank is within ITS universe — tag it so an extended-tier #2
-        # (ADR 0029) can't be read as a flagship rank.
+        fam_count = len(fam_by_sym.get(sym, set()))
+        disp_txt = f", dispersion {disp:.0%}" if disp is not None else ""
         reason = (f"fair <b>{num(fair)}</b> vs close {num(close)} ({up:+.0f}%, "
-                  f"{above}/{nm} methods above close); screener rank <b>#{rank}</b> "
-                  f"in {esc(uni)}, composite {num(comp, 0)}")
+                  f"{above}/{nm} methods above close, {fam_count} families); "
+                  f"screener rank <b>#{rank}</b> in {esc(uni)}, composite {num(comp, 0)}"
+                  f"{disp_txt}")
         lens = f" {esc(sector)}: <i>{esc(note)}</i>." if note else ""
         lines.append(f"🟢 <b>{esc(name)}</b> ({esc(bare(sym))}) entered the "
                      f"valuation watch — {reason}.{lens} "

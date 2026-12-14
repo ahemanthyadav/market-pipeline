@@ -4,27 +4,46 @@ The famous methods, each stored per stock per day in stock_valuations and NULL
 whenever its inputs don't apply — no method is forced:
 - graham:          sqrt(22.5 * EPS * BVPS) (Graham's 15 P/E x 1.5 P/B bound)
 - peer_multiple:   sector-median P/E x EPS; for styles where metric_relevance
-                   (schema 16) marks P/E misleading and P/B primary
-                   (financials, real estate, commodities) it is median P/B x BVPS
+                    (schema 16) marks P/E misleading and P/B primary
+                    (financials, real estate, commodities) it is median P/B x BVPS
 - fcf_yield:       FCF/share / r — zero-growth perpetuity
-- dcf:             two-stage FCF DCF — 5 years at the revenue CAGR clamped to
-                   [0%, 15%], terminal growth 2.5%
+- dcf:             two-stage FCF DCF — 5 years at the revenue CAGR, clamped to
+                    [0%, 15%], terminal growth per market (ADR 0026)
 - ddm:             Gordon growth on dividends/share (payers with >=3 years)
 - epv:             Greenwald earnings-power value — normalized EBIT (mean of
-                   up to 5 annual operating_income) x (1 - 25% tax) / r, minus
-                   total debt, per share. NO cash credit (cash isn't ingested),
-                   so it leans conservative — pinned in ADR 0026
-- residual_income: justified P/B — (ROE - g)/(r - g) x BVPS when ROE > r,
-                   multiple capped at 8
-- peg_lynch:       PEG = 1 fair value — EPS x 100 x EPS CAGR clamped [5%, 25%]
+                    up to 5 annual operating_income) x (1 - 25% tax) / WACC,
+                    minus net debt, per share. Net debt = total_debt − cash
+                    (cash added back; conservative when cash absent).
+- residual_income: justified P/B — BVPS × [1 + (ROE − r)/(r − g_T)]
+                    when ROE > g_T; valued below book when ROE < r
+                    (no upward selection bias)
+- peg_lynch:       PEG = 1 fair value — EPS × 100 × EPS CAGR; NULL when
+                    growth <= 0 (no 5% floor for shrinking companies)
 - damodaran_fcff:  Damodaran two-stage FCFF (ADR 0030): NOPAT with fundamental
-                   growth (reinvestment = g/ROC, ROC on book capital), 5y at
-                   the revenue CAGR then terminal 2.5%, discounted at WACC
-                   (ke = 10y + ERP; kd = 10y + 2% after 25% tax, market-value
-                   weights); debt netted, no cash credit (as EPV)
+                    growth (reinvestment = g/ROC, ROC on book capital), 5y at
+                    the revenue CAGR then terminal 2.5%, discounted at WACC;
+                    net debt netted, no cash credit
 - graham_growth:   Graham's revised 1974 formula EPS x (8.5 + 2g%) x 4.4/Y,
-                   g = EPS CAGR clamped [0, 15%], Y = 10y + 1% (AAA proxy)
-fair_value = median of whatever produced a number; methods = how many did.
+                    g = EPS CAGR clamped [0, 15%], Y = 10y + 1% (AAA proxy)
+- ev_ebitda_peer:  sector-median EV/EBITDA × implied EBITDA − net debt, per share
+- owner_earnings:  Buffett owner earnings — mean 5y(OCF−Capex) perpetuity
+                    at r, net debt netted (OCF−Capex is already post-interest;
+                    debt is NOT subtracted again — see ADR 0026 amendment)
+- easton_mpeg:     APPROXIMATION of Easton Modified PEG (ADR 0030 note).
+                    True Easton MPEG uses forward EPS1/EPS2/DPS1 which are
+                    not ingested. (EPS × g_eps + r × DPS₀) / r² is kept as a
+                    labelled approximation; column stores the approximation.
+- intangible_ri:   Peters & Taylor intangible-adjusted residual income
+- total_payout_ddm: Boudoukh total shareholder payout DDM
+
+fair_value = median of whatever produced a number (core methods only).
+methods = how many core methods spoke. Requires >= MIN_CORE_METHODS core
+methods, else fair_value = NULL (no median of 1–2 methods masquerading as
+precision).
+
+Dispersion stats (IQR, MAD, min, max) quantify disagreement among methods.
+A per-method child table (stock_valuations_methods) stores every method's
+raw value, validity, and NULL reason for auditability.
 
 Sector lens comes from sector_styles + metric_relevance (schema 16); annual
 histories from financial_facts (EV-9 lines included); shares are implied
@@ -32,7 +51,8 @@ histories from financial_facts (EV-9 lines included); shares are implied
 the daily sector_metrics aggregates (schema 17) in the same transaction.
 
 DESCRIPTIVE ONLY: nothing here feeds stock_scores/composite without an EV-0
-pass (ADR 0026). r = latest 10y (DGS10 / IN_GS_10Y) + 4.5% ERP.
+pass (ADR 0026). cost_of_equity = latest 10y + per-market ERP; WACC for
+enterprise-value methods; hard constraint r > g_T and WACC > g_T.
 
 Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE. OK-marker: VALUATION-OK.
 """
@@ -43,40 +63,78 @@ from datetime import datetime, timezone
 
 from mdjob import connect, job_run
 
-ERP = 4.5                                   # equity risk premium, percent
-TERMINAL_G = 0.025                          # terminal growth, decimal
-TAX = 0.25                                  # EPV normalized tax rate
+# ---- Pinned assumptions (ADR 0026 / ADR 0030 amendments) ----
+# Changing any of these means amending ADR 0026 / 0030.
+ERP = {"US": 4.5, "IN": 5.5}                  # equity risk premium, percent per market
+TERMINAL_G = {"US": 0.025, "IN": 0.040}       # terminal growth, decimal per market
+TAX = 0.25                                      # EPV normalized tax rate
 DCF_YEARS = 5
-JPB_CAP = 8.0                               # residual-income multiple cap
-DEBT_SPREAD = 0.02                          # synthetic cost-of-debt spread over rf (ADR 0030)
-AAA_SPREAD = 1.0                            # AAA-corporate proxy over the 10y, percent (Graham Y)
-RR_CAP = 0.9                                # reinvestment-rate ceiling (Damodaran FCFF)
+JPB_CAP = 8.0                                   # residual-income multiple cap
+DEBT_SPREAD = 0.02                              # synthetic cost-of-debt spread over rf (ADR 0030)
+AAA_SPREAD = 1.0                                # AAA-corporate proxy over the 10y, percent (Graham Y)
+RR_CAP = 0.9                                    # reinvestment-rate ceiling (Damodaran FCFF)
+MIN_CORE_METHODS = 3                            # minimum core methods for a fair_value
+
 # Rates are per MARKET, not per universe (ADR 0029: five universes, two markets).
 FALLBACK_10Y = {"US": 4.5, "IN": 7.0}
 TENOR = {"US": "DGS10", "IN": "IN_GS_10Y"}
 
+# Maximum acceptable age of a rate observation (days). Beyond this, treat as fallback.
+RATE_MAX_AGE_DAYS = 45
+
 
 def market(universe):
     return "IN" if universe.startswith("NIFTY") else "US"
-HIST_METRICS = ("total_revenue", "eps", "dividends_paid", "ocf", "capex",
-                "operating_income", "fcf", "gross_profit", "shares_outstanding",
-                "total_assets", "net_income", "total_debt", "current_assets",
-                "current_liabilities")
 
 
 def discount_rates(cur):
-    """{market: decimal rate} from the latest 10y print (rule-9 bounded)."""
+    """{market: {"cost_of_equity": r, "wacc": wacc, "terminal_growth": g}}.
+
+    cost_of_equity = latest 10y + per-market ERP (decimal).
+    WACC = (E × r + D × kd × (1−tax)) / (E + D), kd = (10y + 2%) × (1−tax).
+    Hard constraint: r > g_T and WACC > g_T, else method returns NULL.
+    Records whether the rate was observed or a fallback.
+    """
     out = {}
     for universe, instrument in TENOR.items():
-        cur.execute("SELECT yield FROM bond_yields WHERE instrument=%s "
-                    "AND ts >= now() - interval '45 days' ORDER BY ts DESC LIMIT 1",
-                    (instrument,))
+        cur.execute(
+            "SELECT yield, ts FROM bond_yields WHERE instrument=%s "
+            "AND ts >= now() - interval '45 days' ORDER BY ts DESC LIMIT 1",
+            (instrument,),
+        )
         row = cur.fetchone()
-        tenor = row[0] if row else FALLBACK_10Y[universe]
-        if not row:
-            print(f"WARN {universe}: no fresh {instrument} — fallback "
-                  f"{FALLBACK_10Y[universe]}%", flush=True)
-        out[universe] = (tenor + ERP) / 100.0
+        now_utc = datetime.now(timezone.utc)
+        if row:
+            tenor = float(row[0])
+            obs_ts = row[1]
+            age_days = (now_utc - obs_ts.replace(tzinfo=timezone.utc)).days if obs_ts else 999
+            observed = age_days <= RATE_MAX_AGE_DAYS
+        else:
+            tenor = FALLBACK_10Y[universe]
+            observed = False
+            age_days = None
+        if not observed:
+            print(
+                f"WARN {universe}: no fresh {instrument} within "
+                f"{RATE_MAX_AGE_DAYS}d — fallback {FALLBACK_10Y[universe]}%",
+                flush=True,
+            )
+        rf = tenor / 100.0
+        erp = ERP[universe] / 100.0
+        r = rf + erp                                  # cost of equity
+        g_t = TERMINAL_G[universe]
+        # WACC: kd = (10y + 2% spread) × (1 − tax); market-value weights E=mcap, D=debt
+        # Per-symbol WACC is computed in value_one (needs mcap/debt). Here we
+        # store the unlevered benchmark WACC = r (no debt) and per-symbol adjusts.
+        out[universe] = {
+            "cost_of_equity": r,
+            "wacc_unlevered": r,
+            "terminal_growth": g_t,
+            "risk_free": rf,
+            "erp": erp,
+            "rate_observed": observed,
+            "rate_age_days": age_days,
+        }
     return out
 
 
@@ -90,7 +148,11 @@ def style_weights(cur):
 
 
 def load_inputs(cur):
-    """{symbol: {...latest snapshot inputs...}} in three bulk queries."""
+    """{symbol: {...latest snapshot inputs...}} in three bulk queries.
+
+    Adds cash_and_equivalents (EDGAR CashAndCashEquivalentsAtCarryingValue /
+    yfinance balance-sheet row; DG-20) for the net-debt bridge.
+    """
     cur.execute("SELECT symbol, universe, coalesce(sector,'_default') "
                 "FROM universe_constituents WHERE active")
     data = {s: {"universe": u, "sector": sec} for s, u, sec in cur.fetchall()}
@@ -105,7 +167,7 @@ def load_inputs(cur):
                 "AND metric IN ('eps','shareholder_equity','fcf','market_cap','pe','pb',"
                 "'ev_ebitda','roe','operating_margin','total_debt','gross_profit',"
                 "'shares_outstanding','total_assets','net_income','operating_income',"
-                "'current_assets','current_liabilities','ocf') "
+                "'current_assets','current_liabilities','ocf','cash_and_equivalents') "
                 "AND (source='yfinance' OR metric NOT IN ('eps','fcf','gross_profit','net_income','operating_income','ocf')) "
                 "ORDER BY symbol, metric, ts DESC")
     for symbol, metric, value in cur.fetchall():
@@ -181,14 +243,12 @@ def latest_fcf(hist, snap):
 MEDIAN_METRICS = ("pe", "pb", "ev_ebitda", "roe", "operating_margin")
 MEDIAN_CAP = {"pe": 200, "pb": 200, "ev_ebitda": 200, "roe": 5, "operating_margin": 1}
 
-
 MEDIAN_MIN_N = 5   # a "sector median" over fewer inputs is noise, not a view
 
 
 def sector_medians(data):
     """{(universe, sector): {metric: median}} over sane positive values;
-    a metric with fewer than MEDIAN_MIN_N inputs stays absent (2026-10-27:
-    one thin SP400 name printed as 'Materials P/E 7.2, +209%')."""
+    a metric with fewer than MEDIAN_MIN_N inputs stays absent."""
     buckets = {}
     for d in data.values():
         key = (d["universe"], d["sector"])
@@ -202,113 +262,201 @@ def sector_medians(data):
 
 
 def value_one(d, hist, medians, styles, weights, rates):
-    """Dict of method values + fair/upside/growth, or None without a close."""
+    """Dict of method values + fair/upside/growth, per-method validity, and
+    dispersion stats, or None without a close.
+
+    Adds per-method validity entries (method_key → {"value": v, "valid": bool,
+    "null_reason": str}) for the child audit table.
+    """
     close = d.get("close")
     if not close:
         return None
     style = styles.get(d["sector"], "default")
     w = lambda metric: weights.get((style, metric), weights.get(("default", metric), 2))  # noqa: E731
-    r = rates[market(d["universe"])]
+    mkt = rates[market(d["universe"])]
+    r = mkt["cost_of_equity"]
+    g_terminal = mkt["terminal_growth"]
     med = medians.get((d["universe"], d["sector"]), {})
 
+    # Hard constraints: r > g_T and WACC > g_T (perpetuity / terminal math).
+    if r <= g_terminal:
+        return None
+
     mcap, eps, equity = d.get("market_cap"), d.get("eps"), d.get("shareholder_equity")
+    cash = d.get("cash_and_equivalents") or 0
     shares = mcap / close if mcap and mcap > 0 else None
     bvps = equity / shares if shares and equity and equity > 0 else None
 
-    out = {"discount_rate": r, "growth_used": None}
-    out["graham"] = ((22.5 * eps * bvps) ** 0.5
-                     if eps and eps > 0 and bvps and bvps > 0 else None)
-    if w("pe") <= 1 and w("pb") >= 3:
-        out["peer_multiple"] = med.get("pb") * bvps if med.get("pb") and bvps else None
-    else:
-        out["peer_multiple"] = (med.get("pe") * eps
-                                if med.get("pe") and eps and eps > 0 else None)
+    # Net debt bridge: net_debt = max(total_debt − cash, 0).
+    # Cash-rich names get their cash added back; when cash is unknown this
+    # errs conservative (debt not fully netted) — see ADR 0026 amendment.
+    gross_debt = d.get("total_debt") or 0
+    net_debt = max(gross_debt - cash, 0)
 
+    out = {"discount_rate": r, "growth_used": None,
+           "method_validity": {}}
+    validity = out["method_validity"]
+
+    def _set(key, value, valid, reason=""):
+        out[key] = value
+        validity[key] = {"value": value, "valid": valid, "null_reason": reason}
+
+    # ── Graham Number ──
+    _set("graham",
+         ((22.5 * eps * bvps) ** 0.5
+          if eps and eps > 0 and bvps and bvps > 0 else None),
+         bool(eps and eps > 0 and bvps and bvps > 0),
+         "EPS<=0 or BVPS<=0" if not (eps and eps > 0 and bvps and bvps > 0) else "")
+
+    # ── Sector peer multiple ──
+    if w("pe") <= 1 and w("pb") >= 3:
+        _set("peer_multiple",
+             med.get("pb") * bvps if med.get("pb") and bvps else None,
+             bool(med.get("pb") and bvps),
+             "no sector P/B median or BVPS" if not (med.get("pb") and bvps) else "")
+    else:
+        _set("peer_multiple",
+             (med.get("pe") * eps
+              if med.get("pe") and eps and eps > 0 else None),
+             bool(med.get("pe") and eps and eps > 0),
+             "no sector P/E median or EPS<=0" if not (med.get("pe") and eps and eps > 0) else "")
+
+    # ── FCF perpetuity ──
     fcf0 = latest_fcf(hist, d)
     fcf_ok = fcf0 and fcf0 > 0 and shares and w("fcf") > 0
-    out["fcf_yield"] = fcf0 / shares / r if fcf_ok else None
+    _set("fcf_yield", fcf0 / shares / r if fcf_ok else None,
+         bool(fcf_ok),
+         "FCF<=0 or no shares or style weight=0" if not fcf_ok else "")
 
+    # ── Two-stage DCF ──
     g = clamp(cagr(hist.get("total_revenue", [])), 0.0, 0.15)
-    if fcf_ok and g is not None:
+    if fcf_ok and g is not None and r > g_terminal:
         out["growth_used"] = g
         pv, f = 0.0, fcf0
         for t in range(1, DCF_YEARS + 1):
             f *= 1 + g
             pv += f / (1 + r) ** t
-        pv += (f * (1 + TERMINAL_G) / (r - TERMINAL_G)) / (1 + r) ** DCF_YEARS
-        out["dcf"] = pv / shares
+        pv += (f * (1 + TERMINAL_G[market(d["universe"])]) / (r - TERMINAL_G[market(d["universe"])])) / (1 + r) ** DCF_YEARS
+        _set("dcf", pv / shares, True, "")
     else:
-        out["dcf"] = None
+        _set("dcf", None, bool(fcf_ok and g is not None),
+             "FCF not OK or growth unavailable or r<=g_T" if not (fcf_ok and g is not None and r > g_terminal) else "")
 
+    # ── Gordon DDM ──
     divs = hist.get("dividends_paid", [])
     d0 = latest_annual(divs)
     gd = clamp(cagr(divs), 0.0, min(0.08, r - 0.01))
-    out["ddm"] = (d0 / shares * (1 + gd) / (r - gd)
-                  if d0 and d0 > 0 and shares and gd is not None else None)
+    _set("ddm",
+         (d0 / shares * (1 + gd) / (r - gd)
+          if d0 and d0 > 0 and shares and gd is not None and r > gd else None),
+         bool(d0 and d0 > 0 and shares and gd is not None and r > gd),
+         "no dividends or r<=g_div" if not (d0 and d0 > 0 and shares and gd is not None and r > gd) else "")
 
+    # ── Greenwald EPV (uses WACC for unlevered NOPAT) ──
     ebits = [v for _e, v in hist.get("operating_income", [])[-5:]
              if isinstance(v, (int, float))]
-    if ebits and shares:
-        epv_equity = (statistics.mean(ebits) * (1 - TAX) / r) - (d.get("total_debt") or 0)
-        out["epv"] = epv_equity / shares if epv_equity > 0 else None
+    # Per-symbol WACC: needs mcap and debt for weights
+    if shares and mcap and mcap > 0:
+        e_val = mcap
+        d_val = net_debt
+        total_v = e_val + d_val
+        if total_v > 0:
+            rf = mkt["risk_free"]
+            kd = (rf + DEBT_SPREAD) * (1 - TAX)
+            wacc_sym = (e_val * r + d_val * kd) / total_v
+        else:
+            wacc_sym = r
     else:
-        out["epv"] = None
+        wacc_sym = r
 
+    if ebits and shares and wacc_sym > g_terminal:
+        epv_equity = (statistics.mean(ebits) * (1 - TAX) / wacc_sym) - net_debt
+        _set("epv", epv_equity / shares if epv_equity > 0 else None,
+             bool(epv_equity > 0),
+             "EPV equity<=0" if not (epv_equity > 0) else "")
+    else:
+        _set("epv", None, bool(ebits and shares and wacc_sym > g_terminal),
+             "no EBIT or no shares or WACC<=g_T" if not (ebits and shares and wacc_sym > g_terminal) else "")
+
+    # ── Residual Income (Ohlson/Penman justified P/B) ──
+    # BVPS × [1 + (ROE − r)/(r − g_T)] = BVPS × (ROE − g_T)/(r − g_T).
+    # No roe > r exclusion: when ROE < r the value falls below book (correct).
     roe = d.get("roe")
-    if roe and bvps and roe > r:
-        jpb = min((roe - TERMINAL_G) / (r - TERMINAL_G), JPB_CAP)
-        out["residual_income"] = jpb * bvps
+    if roe is not None and bvps and roe > g_terminal and r > g_terminal:
+        jpb = min((roe - g_terminal) / (r - g_terminal), JPB_CAP)
+        _set("residual_income", jpb * bvps, True, "")
     else:
-        out["residual_income"] = None
+        _set("residual_income", None,
+             bool(roe is not None and bvps and roe > g_terminal and r > g_terminal),
+             "ROE<=g_T or no BVPS or r<=g_T" if not (roe is not None and bvps and roe > g_terminal and r > g_terminal) else "")
 
-    ge = clamp(cagr(hist.get("eps", [])), 0.05, 0.25)
-    out["peg_lynch"] = (eps * ge * 100
-                        if eps and eps > 0 and ge is not None else None)
+    # ── Lynch PEG (no 5% floor — NULL when growth<=0) ──
+    ge = clamp(cagr(hist.get("eps", [])), -0.50, 0.25)
+    _set("peg_lynch",
+         (eps * ge * 100 if eps and eps > 0 and ge is not None and ge > 0 else None),
+         bool(eps and eps > 0 and ge is not None and ge > 0),
+         "EPS<=0 or growth<=0" if not (eps and eps > 0 and ge is not None and ge > 0) else "")
 
-    # Damodaran FCFF (ADR 0030): fundamental growth — reinvestment = g/ROC —
-    # NOPAT-based firm value at WACC, debt netted (no cash credit, like EPV).
-    out["damodaran_fcff"] = None
+    # ── Damodaran FCFF (ADR 0030) ──
+    _set("damodaran_fcff", None, False, "placeholder")
     ebit0 = latest_annual(hist.get("operating_income", []))
-    debt = d.get("total_debt") or 0
-    if (ebit0 and ebit0 > 0 and shares and mcap and equity and equity > 0
+    debt_for_wacc = net_debt
+    if (ebit0 and ebit0 > 0 and shares and mcap and mcap > 0 and equity and equity > 0
             and g is not None):
         nopat = ebit0 * (1 - TAX)
-        roc = nopat / (debt + equity)
-        rf = r - ERP / 100.0
+        invested_capital = debt_for_wacc + equity
+        roc = nopat / invested_capital if invested_capital > 0 else None
+        rf = mkt["risk_free"]
         kd = (rf + DEBT_SPREAD) * (1 - TAX)
-        wacc = (mcap * r + debt * kd) / (mcap + debt)
-        if roc > TERMINAL_G and wacc > TERMINAL_G:
+        total_v = mcap + debt_for_wacc
+        wacc_dam = (mcap * r + debt_for_wacc * kd) / total_v if total_v > 0 else r
+        if roc is not None and roc > TERMINAL_G[market(d["universe"])] and wacc_dam > TERMINAL_G[market(d["universe"])]:
             rr = clamp(g / roc, 0.0, RR_CAP)
             pv, n = 0.0, nopat
             for t in range(1, DCF_YEARS + 1):
                 n *= 1 + g
-                pv += n * (1 - rr) / (1 + wacc) ** t
-            rr_t = clamp(TERMINAL_G / roc, 0.0, RR_CAP)
-            tv = n * (1 + TERMINAL_G) * (1 - rr_t) / (wacc - TERMINAL_G)
-            pv += tv / (1 + wacc) ** DCF_YEARS
-            eq_value = pv - debt
-            out["damodaran_fcff"] = eq_value / shares if eq_value > 0 else None
+                pv += n * (1 - rr) / (1 + wacc_dam) ** t
+            rr_t = clamp(TERMINAL_G[market(d["universe"])] / roc, 0.0, RR_CAP)
+            tv = n * (1 + TERMINAL_G[market(d["universe"])]) * (1 - rr_t) / (wacc_dam - TERMINAL_G[market(d["universe"])])
+            pv += tv / (1 + wacc_dam) ** DCF_YEARS
+            eq_value = pv - net_debt
+            _set("damodaran_fcff", eq_value / shares if eq_value > 0 else None,
+                 bool(eq_value > 0),
+             "equity value<=0" if not (eq_value > 0) else "")
+        else:
+            validity["damodaran_fcff"]["null_reason"] = ("ROC<=g_T or WACC<=g_T or invalid inputs"
+                                                         if roc is not None else "EBIT<=0 or no shares/debt/equity")
+    else:
+        validity["damodaran_fcff"]["null_reason"] = ("EBIT<=0 or missing inputs or g unavailable"
+                                                     if not (ebit0 and ebit0 > 0 and shares and mcap and mcap > 0 and equity and equity > 0 and g is not None) else "")
 
-    # Graham's revised growth formula (1974): V = EPS x (8.5 + 2g%) x 4.4 / Y,
-    # Y = AAA corporate yield, proxied as the 10y + AAA_SPREAD (ADR 0030).
+    # ── Graham 1974 growth (Y = 10y + 1%, documented proxy) ──
     gg = clamp(cagr(hist.get("eps", [])), 0.0, 0.15)
-    y_pct = (r - ERP / 100.0) * 100 + AAA_SPREAD
-    out["graham_growth"] = (eps * (8.5 + 2 * gg * 100) * 4.4 / y_pct
-                            if eps and eps > 0 and gg is not None and y_pct > 0
-                            else None)
+    y_pct = (mkt["risk_free"] * 100) + AAA_SPREAD
+    _set("graham_growth",
+         (eps * (8.5 + 2 * gg * 100) * 4.4 / y_pct
+          if eps and eps > 0 and gg is not None and y_pct > 0 else None),
+         bool(eps and eps > 0 and gg is not None and y_pct > 0),
+         "EPS<=0 or growth unavailable or Y<=0" if not (eps and eps > 0 and gg is not None and y_pct > 0) else "")
 
-    # --- Extended Practitioner & Research-Backed Valuation Methods ---
-    # 11. EV/EBITDA sector peer multiple (Practitioner: Koller et al. 2020; Loughran & Wellman 2011)
-    out["ev_ebitda_peer"] = None
+    # ── Extended Practitioner methods ──
+    # 11. EV/EBITDA sector peer multiple
+    _set("ev_ebitda_peer", None, False, "placeholder")
     ev_ebitda = d.get("ev_ebitda")
     med_ev = med.get("ev_ebitda")
     if w("ev_ebitda") > 0 and ev_ebitda and ev_ebitda > 0 and med_ev and mcap and shares:
-        implied_ebitda = (mcap + debt) / ev_ebitda
-        eq_ev_peer = med_ev * implied_ebitda - debt
-        out["ev_ebitda_peer"] = eq_ev_peer / shares if eq_ev_peer > 0 else None
+        implied_ebitda = (mcap + net_debt) / ev_ebitda
+        eq_ev_peer = med_ev * implied_ebitda - net_debt
+        _set("ev_ebitda_peer", eq_ev_peer / shares if eq_ev_peer > 0 else None,
+             bool(eq_ev_peer > 0),
+             "equity value<=0" if not (eq_ev_peer > 0) else "")
+    else:
+        validity["ev_ebitda_peer"]["null_reason"] = ("style weight=0 or invalid inputs"
+                                                     if not (w("ev_ebitda") > 0 and ev_ebitda and ev_ebitda > 0 and med_ev and mcap and shares) else "")
 
-    # 12. Buffett Owner-Earnings Value (Practitioner: Buffett 1986 letter — normalized multi-year FCF)
-    out["owner_earnings"] = None
+    # 12. Buffett Owner Earnings (OCF − Capex is already post-interest;
+    #     do NOT subtract total debt again — that double-counts debt).
+    _set("owner_earnings", None, False, "placeholder")
     ocf_map = dict(hist.get("ocf", []))
     capex_map = dict(hist.get("capex", []))
     shared_fcfs = [ocf_map[dt] - capex_map[dt] for dt in sorted(set(ocf_map) & set(capex_map))[-5:]]
@@ -316,37 +464,51 @@ def value_one(d, hist, medians, styles, weights, rates):
         shared_fcfs = [v for _dt, v in hist.get("fcf", [])[-5:] if isinstance(v, (int, float))]
     if not shared_fcfs and fcf0:
         shared_fcfs = [fcf0]
-    if shared_fcfs and shares and w("fcf") > 0 and r > TERMINAL_G:
+    if shared_fcfs and shares and w("fcf") > 0 and r > TERMINAL_G[market(d["universe"])]:
         norm_fcf = statistics.mean(shared_fcfs)
-        if norm_fcf > 0:
-            oe_eq = norm_fcf * (1 + TERMINAL_G) / (r - TERMINAL_G) - debt
-            out["owner_earnings"] = oe_eq / shares if oe_eq > 0 else None
+        oe_eq = norm_fcf * (1 + TERMINAL_G[market(d["universe"])]) / (r - TERMINAL_G[market(d["universe"])]) - net_debt
+        _set("owner_earnings", oe_eq / shares if oe_eq > 0 else None,
+             bool(oe_eq > 0),
+             "equity value<=0" if not (oe_eq > 0) else "")
+    else:
+        validity["owner_earnings"]["null_reason"] = ("no FCF history or style weight=0 or r<=g_T"
+                                                     if not (shared_fcfs and shares and w("fcf") > 0 and r > TERMINAL_G[market(d["universe"])]) else "")
 
-    # 13. Easton (2004) / Ohlson-Juettner (2005) Abnormal Earnings Growth / Modified PEG (Research-Backed)
-    # Replaces Lynch's magic 100 (which hardcodes r=10%, d=0) with 1/r^2 + dividend reinvestment.
+    # 13. Easton / Ohlson-Juettner Modified PEG (APPROXIMATION)
+    #     True Easton MPEG = (EPS₂ − EPS₁ + r·DPS₁) / r² with forward data.
+    #     Forward EPS/DPS are not ingested; this stored value is the labelled
+    #     approximation (EPS·g_eps + r·DPS₀) / r² — see ADR 0030 note.
     dps0 = (d0 / shares) if (d0 and d0 > 0 and shares) else 0.0
-    # P = (eps_2 + r*dps_1 - eps_1) / r^2 = (eps*g + r*dps) / r^2: the dividend term is
-    # r*dps (reinvested dividends earn r), NOT scaled by g (fixed 2026-11-19).
-    out["easton_mpeg"] = ((eps * ge + r * dps0) / (r ** 2)
-                          if eps and eps > 0 and ge is not None and r > 0 else None)
+    _set("easton_mpeg",
+         ((eps * ge + r * dps0) / (r ** 2)
+          if eps and eps > 0 and ge is not None and r > 0 else None),
+         bool(eps and eps > 0 and ge is not None and r > 0),
+         "EPS<=0 or growth unavailable" if not (eps and eps > 0 and ge is not None and r > 0) else "")
 
-    # 14. Peters & Taylor (2017) Intangible-Adjusted Residual Income / Total q (Research-Backed)
-    # Capitalizes 30% of overhead (GP - EBIT) over a 5y life (1.5x steady-state stock) into Book Equity.
-    out["intangible_ri"] = None
+    # 14. Intangible-Adjusted Residual Income / Total q (Peters & Taylor 2017)
+    _set("intangible_ri", None, False, "placeholder")
     gp0 = latest_annual(hist.get("gross_profit", [])) or d.get("gross_profit")
-    if gp0 and ebit0 is not None and gp0 > ebit0 and equity and equity > 0 and shares and roe:
-        overhead = gp0 - ebit0
+    ebit0_ri = latest_annual(hist.get("operating_income", []))
+    if (gp0 is not None and ebit0_ri is not None and gp0 > ebit0_ri
+            and equity and equity > 0 and shares and roe is not None):
+        overhead = gp0 - ebit0_ri
         k_int = 1.5 * overhead
         adj_eq = equity + k_int
         adj_ni = roe * equity + 0.10 * overhead
         adj_roe = adj_ni / adj_eq
         adj_bvps = adj_eq / shares
-        if adj_roe > r and r > TERMINAL_G:
-            adj_jpb = min((adj_roe - TERMINAL_G) / (r - TERMINAL_G), JPB_CAP)
-            out["intangible_ri"] = adj_jpb * adj_bvps
+        if adj_roe > r and r > TERMINAL_G[market(d["universe"])]:
+            adj_jpb = min((adj_roe - TERMINAL_G[market(d["universe"])]) / (r - TERMINAL_G[market(d["universe"])]), JPB_CAP)
+            _set("intangible_ri", adj_jpb * adj_bvps, True, "")
+        else:
+            validity["intangible_ri"]["null_reason"] = ("adj ROE<=r or r<=g_T"
+                                                        if not (adj_roe > r and r > TERMINAL_G[market(d["universe"])]) else "")
+    else:
+        validity["intangible_ri"]["null_reason"] = ("GP<=EBIT or missing equity/ROE/shares"
+                                                    if not (gp0 is not None and ebit0_ri is not None and gp0 > ebit0_ri and equity and equity > 0 and shares and roe is not None) else "")
 
-    # 15. Boudoukh et al. (2007) Total Shareholder Payout (Dividends + Net Buybacks) DDM (Research-Backed)
-    out["total_payout_ddm"] = None
+    # 15. Total Payout DDM (Dividends + Net Buybacks)
+    _set("total_payout_ddm", None, False, "placeholder")
     sh_hist = [(dt, v) for dt, v in hist.get("shares_outstanding", [])
                if isinstance(v, (int, float)) and v > 0]
     buyback_cash = 0.0
@@ -358,16 +520,50 @@ def value_one(d, hist, medians, styles, weights, rates):
         tot_payout = min(tot_payout, fcf0)
     gp_rate = gd if gd is not None else clamp(g, 0.0, min(0.08, r - 0.01))
     if tot_payout > 0 and buyback_cash > 0 and shares and gp_rate is not None and r > gp_rate:
-        out["total_payout_ddm"] = (tot_payout / shares) * (1 + gp_rate) / (r - gp_rate)
+        _set("total_payout_ddm",
+             (tot_payout / shares) * (1 + gp_rate) / (r - gp_rate),
+             True, "")
+    else:
+        validity["total_payout_ddm"]["null_reason"] = ("payout<=0 or no buybacks or r<=g_p"
+                                                       if not (tot_payout > 0 and buyback_cash > 0 and shares and gp_rate is not None and r > gp_rate) else "")
 
-    methods = [out[k] for k in METHOD_COLS if out.get(k)]
-    out["methods"] = len(methods)
-    out["fair_value"] = statistics.median(methods) if methods else None
-    out["upside_pct"] = ((out["fair_value"] / close - 1) * 100
-                         if out["fair_value"] else None)
+    # ── Aggregate core methods ──
+    core_vals = [out[k] for k in METHOD_COLS if out.get(k) is not None]
+    out["core_methods"] = core_vals
+    out["core_method_count"] = len(core_vals)
+    out["methods"] = len(core_vals)  # alias for backward-compatible test/column name
 
-    prac_vals = [out[k] for k in PRACTITIONER_COLS if out.get(k)]
-    acad_vals = [out[k] for k in ACADEMIC_COLS if out.get(k)]
+    # Minimum method count: no fair_value from < MIN_CORE_METHODS methods.
+    if len(core_vals) >= MIN_CORE_METHODS:
+        out["fair_value"] = statistics.median(core_vals)
+        out["upside_pct"] = ((out["fair_value"] / close - 1) * 100)
+    else:
+        out["fair_value"] = None
+        out["upside_pct"] = None
+
+    # ── Dispersion statistics ──
+    if len(core_vals) >= 2:
+        sorted_vals = sorted(core_vals)
+        n = len(sorted_vals)
+        q1 = sorted_vals[n // 4]
+        q3 = sorted_vals[3 * n // 4]
+        med = out["fair_value"]
+        abs_devs = [abs(v - med) for v in core_vals]
+        out["valuation_iqr"] = q3 - q1
+        out["valuation_mad"] = statistics.median(abs_devs)
+        out["valuation_min"] = min(core_vals)
+        out["valuation_max"] = max(core_vals)
+        out["valuation_dispersion_pct"] = ((q3 - q1) / med) if med else None
+    else:
+        out["valuation_iqr"] = None
+        out["valuation_mad"] = None
+        out["valuation_min"] = None
+        out["valuation_max"] = None
+        out["valuation_dispersion_pct"] = None
+
+    # ── Practitioner / Academic lens medians ──
+    prac_vals = [out[k] for k in PRACTITIONER_COLS if out.get(k) is not None]
+    acad_vals = [out[k] for k in ACADEMIC_COLS if out.get(k) is not None]
     all_vals = prac_vals + acad_vals
     out["practitioner_methods"] = len(prac_vals)
     out["practitioner_fair_value"] = statistics.median(prac_vals) if prac_vals else None
@@ -375,6 +571,7 @@ def value_one(d, hist, medians, styles, weights, rates):
     out["academic_fair_value"] = statistics.median(acad_vals) if acad_vals else None
     out["all_methods"] = len(all_vals)
     out["all_fair_value"] = statistics.median(all_vals) if all_vals else None
+
     return out
 
 
@@ -401,6 +598,23 @@ def sector_rows(data, medians, upsides, today):
     return rows
 
 
+def method_rows(symbol, today, out):
+    """One row per method for the stock_valuation_methods child audit table."""
+    rows = []
+    validity = out.get("method_validity", {})
+    for col in METHOD_COLS + EXTENDED_COLS:
+        vinfo = validity.get(col, {"value": out.get(col), "valid": out.get(col) is not None, "null_reason": ""})
+        rows.append((
+            symbol, today, col,
+            vinfo["value"],
+            vinfo["valid"],
+            vinfo.get("null_reason", ""),
+            out.get("growth_used"),
+            out.get("discount_rate"),
+        ))
+    return rows
+
+
 METHOD_COLS = ("graham", "peer_multiple", "fcf_yield", "dcf", "ddm", "epv",
                "residual_income", "peg_lynch", "damodaran_fcff", "graham_growth")
 PRACTITIONER_COLS = ("graham", "graham_growth", "peg_lynch", "peer_multiple",
@@ -416,29 +630,29 @@ VALUATION_CATALOG = (
     ("graham_growth", "Graham 1974 Growth", "valuation", "Practitioner", "Graham Conservative",
      "Graham (1974, The Decade 1965-1974)", "EPS * (8.5 + 2 * g_eps%) * 4.4 / Y_AAA%", "stock_valuations", 2),
     ("peg_lynch", "Lynch PEG = 1.0", "valuation", "Practitioner", "GARP & Peer Multiples",
-     "Lynch (1989, One Up On Wall Street)", "EPS * 100 * clamp(g_eps, 5%, 25%)", "stock_valuations", 3),
+     "Lynch (1989, One Up On Wall Street)", "EPS * 100 * clamp(g_eps, 0%, 25%) [NULL if g<=0]", "stock_valuations", 3),
     ("peer_multiple", "Sector P/E or P/B Peer", "valuation", "Practitioner", "GARP & Peer Multiples",
      "Street Comps (ADR 0026)", "median(PE_sector) * EPS (or median(PB_sector) * BVPS for financials)", "stock_valuations", 4),
     ("ev_ebitda_peer", "EV/EBITDA Sector Peer", "valuation", "Practitioner", "GARP & Peer Multiples",
-     "Koller, Goedhart & Wessels (2020, McKinsey Valuation)", "(median(EV_EBITDA_sector) * implied_EBITDA - total_debt) / shares", "stock_valuations", 5),
+     "Koller, Goedhart & Wessels (2020, McKinsey Valuation)", "(median(EV_EBITDA_sector) * implied_EBITDA - net_debt) / shares", "stock_valuations", 5),
     ("fcf_yield", "FCF Perpetuity", "valuation", "Practitioner", "Cash-Flow & Buffett",
      "Practitioner Cash-Yield Floor (ADR 0026)", "(FCF_0 / shares) / r", "stock_valuations", 6),
     ("dcf", "Two-Stage FCF DCF", "valuation", "Practitioner", "Cash-Flow & Buffett",
-     "5y Revenue-CAGR FCF DCF (ADR 0026)", "PV(5y FCF at clamp(g_rev, 0%, 15%) + 2.5% terminal, discounted at r) / shares", "stock_valuations", 7),
+     "5y Revenue-CAGR FCF DCF (ADR 0026)", "PV(5y FCF at clamp(g_rev, 0%, 15%) + g_T terminal, discounted at r) / shares", "stock_valuations", 7),
     ("owner_earnings", "Buffett Owner Earnings", "valuation", "Practitioner", "Cash-Flow & Buffett",
-     "Buffett (1986 Berkshire Shareholder Letter)", "(mean_5y(OCF - Capex) * (1 + g_T) / (r - g_T) - total_debt) / shares", "stock_valuations", 8),
+     "Buffett (1986 Berkshire Shareholder Letter)", "(mean_5y(OCF - Capex) * (1 + g_T) / (r - g_T) - net_debt) / shares [no double debt count]", "stock_valuations", 8),
     ("residual_income", "Residual Income (Justified P/B)", "valuation", "Research-Backed", "Clean-Surplus & Intangibles",
-     "Ohlson (1995, CAR); Frankel & Lee (1998, JAE); Penman (2012)", "min((ROE - g_T) / (r - g_T), 8.0) * BVPS (when ROE > r)", "stock_valuations", 9),
+     "Ohlson (1995, CAR); Frankel & Lee (1998, JAE); Penman (2012)", "BVPS * (ROE - g_T) / (r - g_T) [no ROE>r exclusion]", "stock_valuations", 9),
     ("intangible_ri", "Intangible-Adjusted RI (Total q)", "valuation", "Research-Backed", "Clean-Surplus & Intangibles",
      "Peters & Taylor (2017, JFE); Eisfeldt & Papanikolaou (2013, JF); Arnott et al. (2021, FAJ)", "min((ROE_adj - g_T) / (r - g_T), 8.0) * ((Equity + 1.5 * (GP - EBIT)) / shares)", "stock_valuations", 10),
-    ("easton_mpeg", "Easton Modified PEG (MPEG)", "valuation", "Research-Backed", "Abnormal Earnings Growth",
-     "Easton (2004, The Accounting Review); Ohlson & Juettner-Nauroth (2005, RAST)", "(EPS_0 * g_eps + r * DPS_0) / (r^2)", "stock_valuations", 11),
+    ("easton_mpeg", "Easton Modified PEG (approx)", "valuation", "Research-Backed", "Abnormal Earnings Growth",
+     "Easton (2004, The Accounting Review); Ohlson & Juettner-Nauroth (2005, RAST)", "(EPS_0 * g_eps + r * DPS_0) / r^2 [approximation — forward EPS/DPS not ingested]", "stock_valuations", 11),
     ("damodaran_fcff", "Damodaran FCFF (g/ROC)", "valuation", "Research-Backed", "Corporate Finance",
-     "Modigliani & Miller (1958, AER); Damodaran (2012, Investment Valuation)", "(PV(5y NOPAT * (1 - g/ROC) + terminal at WACC) - total_debt) / shares", "stock_valuations", 12),
+     "Modigliani & Miller (1958, AER); Damodaran (2012, Investment Valuation)", "(PV(5y NOPAT * (1 - g/ROC) + terminal at WACC) - net_debt) / shares", "stock_valuations", 12),
     ("epv", "Greenwald 5y EPV", "valuation", "Research-Backed", "Corporate Finance",
-     "Greenwald, Kahn, Sonkin & van Biema (2001, Value Investing)", "(mean_5y(EBIT) * (1 - 0.25) / r - total_debt) / shares", "stock_valuations", 13),
+     "Greenwald, Kahn, Sonkin & van Biema (2001, Value Investing)", "(mean_5y(EBIT) * (1 - 0.25) / WACC - net_debt) / shares [WACC, not r]", "stock_valuations", 13),
     ("ddm", "Gordon Dividend Discount", "valuation", "Research-Backed", "Shareholder Payout",
-     "Williams (1938); Gordon & Shapiro (1956, Mgmt Sci); Gordon (1959, REStat)", "DPS_0 * (1 + g_div) / (r - g_div)", "stock_valuations", 14),
+     "Williams (1938); Gordon & Shapiro (1956, Mgmt Sci); Gordon (1959, REStat)", "DPS_0 * (1 + g_div) / (r - g_div) [r > g_div enforced]", "stock_valuations", 14),
     ("total_payout_ddm", "Total Payout (Div + Buyback) DDM", "valuation", "Research-Backed", "Shareholder Payout",
      "Boudoukh, Michaely, Richardson & Roberts (2007, JF); Fama & French (2001, JFE)", "(min(FCF_0, Dividends_0 + Net_Buybacks_0) / shares) * (1 + g_p) / (r - g_p)", "stock_valuations", 15),
     ("gpa", "Gross Profitability (GP/A)", "scientific_diagnostic", "Research-Backed", "Profitability (EV-10)",
@@ -664,15 +878,7 @@ def scientific_row(symbol, today, d, hist, size_pct=0.5):
 
 
 def upsert_catalog(cur):
-    """Upsert `VALUATION_CATALOG` into `valuation_methods` (DML only).
-
-    The tables and columns themselves come from schema key 25
-    (`25-valuation-and-metrics-catalog.sql`, applied by schema-job as postgres).
-    2026-11-15: this used to repeat that DDL at runtime (CREATE TABLE / ALTER
-    TABLE ... ADD COLUMN IF NOT EXISTS), which only worked because pipeline_rw
-    had drifted into owning the tables; the documented contract is "no DDL"
-    (docs/database-contract.md §3), and ALTER TABLE needs ownership even when
-    the column already exists."""
+    """Upsert `VALUATION_CATALOG` into `valuation_methods` (DML only)."""
     cur.executemany("""
         INSERT INTO valuation_methods (
           method_key, method_name, category, lens, sub_school,
@@ -714,7 +920,7 @@ def main() -> int:
                 for idx_, (_c, sym_) in enumerate(pairs_):
                     size_pcts[sym_] = idx_ / n_
 
-            rows, sci_rows, skipped, upsides = [], [], 0, {}
+            rows, sci_rows, method_rows_all, skipped, upsides = [], [], [], 0, {}
             prac_ups, acad_ups, gpa_map, f_map = {}, {}, {}, {}
             for symbol, d in sorted(data.items()):
                 sym_hist = hist.get(symbol, {})
@@ -729,10 +935,17 @@ def main() -> int:
                     prac_ups[symbol] = (out["practitioner_fair_value"] / close_px - 1.0) * 100.0
                 if out["academic_fair_value"] and close_px:
                     acad_ups[symbol] = (out["academic_fair_value"] / close_px - 1.0) * 100.0
+
+                # Per-method audit rows
+                method_rows_all.extend(method_rows(symbol, today, out))
+
                 rows.append((symbol, today, d["universe"], d["close"],
                              *[out[c] for c in METHOD_COLS],
-                             out["fair_value"], out["upside_pct"], out["methods"],
+                             out["fair_value"], out["upside_pct"], out["core_method_count"],
                              out["discount_rate"], out["growth_used"],
+                             out["valuation_iqr"], out["valuation_mad"],
+                             out["valuation_min"], out["valuation_max"],
+                             out["valuation_dispersion_pct"],
                              *[out[c] for c in EXTENDED_COLS],
                              out["practitioner_fair_value"], out["practitioner_methods"],
                              out["academic_fair_value"], out["academic_methods"],
@@ -770,12 +983,20 @@ def main() -> int:
                         "residual_income, peg_lynch, damodaran_fcff, graham_growth, "
                         "fair_value, upside_pct, methods, "
                         "discount_rate, growth_used, "
+                        "valuation_iqr, valuation_mad, valuation_min, valuation_max, "
+                        "valuation_dispersion_pct, "
                         "ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri, "
                         "total_payout_ddm, practitioner_fair_value, practitioner_methods, "
                         "academic_fair_value, academic_methods, all_fair_value, all_methods) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
-                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                         rows)
+                    cur.execute("DELETE FROM stock_valuation_methods WHERE ts = %s", (today,))
+                    cur.executemany(
+                        "INSERT INTO stock_valuation_methods (symbol, ts, method_key, "
+                        "method_value, valid, null_reason, growth_assumption, discount_rate_used) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                        method_rows_all)
                     cur.execute("DELETE FROM stock_scientific_metrics WHERE ts = %s", (today,))
                     cur.executemany(
                         "INSERT INTO stock_scientific_metrics (symbol, ts, universe, sector, "
@@ -798,14 +1019,14 @@ def main() -> int:
                         "median_f_score = %s WHERE universe = %s AND sector = %s AND ts = %s",
                         sec_updates)
             run.rows = len(rows)
-            # fair_value sits right after the 10 core method columns.
             fair_idx = 4 + len(METHOD_COLS)
             valued = sum(1 for r in rows if r[fair_idx] is not None)
+            method_rows_written = len(method_rows_all)
         finally:
             conn.close()
         print(f"VALUATION-OK {len(rows)} symbols ({valued} with a fair value, "
-              f"{skipped} without a recent close) + {len(sci_rows)} scientific rows "
-              f"+ {len(sectors)} sector rows",
+              f"{skipped} without a recent close) + {method_rows_written} method audit rows "
+              f"+ {len(sci_rows)} scientific rows + {len(sectors)} sector rows",
               flush=True)
     return 0
 

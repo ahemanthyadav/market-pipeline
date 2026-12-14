@@ -571,6 +571,11 @@ data:
       methods         INT NOT NULL,
       discount_rate   DOUBLE PRECISION,  -- (10y + ERP), decimal
       growth_used     DOUBLE PRECISION,  -- clamped revenue CAGR fed to the DCF, decimal
+      valuation_iqr   DOUBLE PRECISION,  -- interquartile range of core method values
+      valuation_mad   DOUBLE PRECISION,  -- median absolute deviation from median
+      valuation_min   DOUBLE PRECISION,  -- lowest core method estimate
+      valuation_max   DOUBLE PRECISION,  -- highest core method estimate
+      valuation_dispersion_pct DOUBLE PRECISION,  -- IQR / median, disagreement measure
       PRIMARY KEY (symbol, ts)
     );
     SELECT create_hypertable('stock_valuations', 'ts', if_not_exists => TRUE);
@@ -824,7 +829,8 @@ data:
           SELECT symbol, universe, ts, close, graham, peer_multiple, fcf_yield,
                  dcf, ddm, epv, residual_income, peg_lynch, damodaran_fcff,
                  graham_growth, fair_value, upside_pct, methods, discount_rate,
-                 growth_used,
+                 growth_used, valuation_iqr, valuation_mad, valuation_min,
+                 valuation_max, valuation_dispersion_pct,
                  (coalesce((graham          > close)::int, 0) +
                   coalesce((peer_multiple   > close)::int, 0) +
                   coalesce((fcf_yield       > close)::int, 0) +
@@ -1020,27 +1026,27 @@ data:
       ('graham_growth', 'Graham 1974 Growth', 'valuation', 'Practitioner', 'Graham Conservative',
        'Graham (1974, The Decade 1965-1974)', 'EPS * (8.5 + 2 * g_eps%) * 4.4 / Y_AAA%', 'stock_valuations', 2),
       ('peg_lynch', 'Lynch PEG = 1.0', 'valuation', 'Practitioner', 'GARP & Peer Multiples',
-       'Lynch (1989, One Up On Wall Street)', 'EPS * 100 * clamp(g_eps, 5%, 25%)', 'stock_valuations', 3),
+       'Lynch (1989, One Up On Wall Street)', 'EPS * 100 * clamp(g_eps, 0%, 25%) [NULL if g<=0]', 'stock_valuations', 3),
       ('peer_multiple', 'Sector P/E or P/B Peer', 'valuation', 'Practitioner', 'GARP & Peer Multiples',
        'Street Comps (ADR 0026)', 'median(PE_sector) * EPS (or median(PB_sector) * BVPS for financials)', 'stock_valuations', 4),
       ('ev_ebitda_peer', 'EV/EBITDA Sector Peer', 'valuation', 'Practitioner', 'GARP & Peer Multiples',
-       'Koller, Goedhart & Wessels (2020, McKinsey Valuation)', '(median(EV_EBITDA_sector) * implied_EBITDA - total_debt) / shares', 'stock_valuations', 5),
+       'Koller, Goedhart & Wessels (2020, McKinsey Valuation)', '(median(EV_EBITDA_sector) * implied_EBITDA - net_debt) / shares', 'stock_valuations', 5),
       ('fcf_yield', 'FCF Perpetuity', 'valuation', 'Practitioner', 'Cash-Flow & Buffett',
        'Practitioner Cash-Yield Floor (ADR 0026)', '(FCF_0 / shares) / r', 'stock_valuations', 6),
       ('dcf', 'Two-Stage FCF DCF', 'valuation', 'Practitioner', 'Cash-Flow & Buffett',
-       '5y Revenue-CAGR FCF DCF (ADR 0026)', 'PV(5y FCF at clamp(g_rev, 0%, 15%) + 2.5% terminal, discounted at r) / shares', 'stock_valuations', 7),
+       '5y Revenue-CAGR FCF DCF (ADR 0026)', 'PV(5y FCF at clamp(g_rev, 0%, 15%) + g_T terminal per market, discounted at r) / shares', 'stock_valuations', 7),
       ('owner_earnings', 'Buffett Owner Earnings', 'valuation', 'Practitioner', 'Cash-Flow & Buffett',
-       'Buffett (1986 Berkshire Shareholder Letter)', '(mean_5y(OCF - Capex) * (1 + g_T) / (r - g_T) - total_debt) / shares', 'stock_valuations', 8),
+       'Buffett (1986 Berkshire Shareholder Letter)', '(mean_5y(OCF - Capex) * (1 + g_T) / (r - g_T) - net_debt) / shares [OCF-Capex already post-interest; no double debt count]', 'stock_valuations', 8),
       ('residual_income', 'Residual Income (Justified P/B)', 'valuation', 'Research-Backed', 'Clean-Surplus & Intangibles',
-       'Ohlson (1995, CAR); Frankel & Lee (1998, JAE); Penman (2012)', 'min((ROE - g_T) / (r - g_T), 8.0) * BVPS (when ROE > r)', 'stock_valuations', 9),
+       'Ohlson (1995, CAR); Frankel & Lee (1998, JAE); Penman (2012)', 'BVPS * (ROE - g_T) / (r - g_T) [no ROE>r exclusion; valued below book when ROE<r]', 'stock_valuations', 9),
       ('intangible_ri', 'Intangible-Adjusted RI (Total q)', 'valuation', 'Research-Backed', 'Clean-Surplus & Intangibles',
        'Peters & Taylor (2017, JFE); Eisfeldt & Papanikolaou (2013, JF); Arnott et al. (2021, FAJ)', 'min((ROE_adj - g_T) / (r - g_T), 8.0) * ((Equity + 1.5 * (GP - EBIT)) / shares)', 'stock_valuations', 10),
       ('easton_mpeg', 'Easton Modified PEG (MPEG)', 'valuation', 'Research-Backed', 'Abnormal Earnings Growth',
-       'Easton (2004, The Accounting Review); Ohlson & Juettner-Nauroth (2005, RAST)', '(EPS_0 * g_eps + r * DPS_0) / (r^2)', 'stock_valuations', 11),
+       'Easton (2004, The Accounting Review); Ohlson & Juettner-Nauroth (2005, RAST)', '(EPS_0 * g_eps + r * DPS_0) / r^2 [approximation — forward EPS/DPS not ingested]', 'stock_valuations', 11),
       ('damodaran_fcff', 'Damodaran FCFF (g/ROC)', 'valuation', 'Research-Backed', 'Corporate Finance',
-       'Modigliani & Miller (1958, AER); Damodaran (2012, Investment Valuation)', '(PV(5y NOPAT * (1 - g/ROC) + terminal at WACC) - total_debt) / shares', 'stock_valuations', 12),
+       'Modigliani & Miller (1958, AER); Damodaran (2012, Investment Valuation)', '(PV(5y NOPAT * (1 - g/ROC) + terminal at WACC) - net_debt) / shares', 'stock_valuations', 12),
       ('epv', 'Greenwald 5y EPV', 'valuation', 'Research-Backed', 'Corporate Finance',
-       'Greenwald, Kahn, Sonkin & van Biema (2001, Value Investing)', '(mean_5y(EBIT) * (1 - 0.25) / r - total_debt) / shares', 'stock_valuations', 13),
+       'Greenwald, Kahn, Sonkin & van Biema (2001, Value Investing)', '(mean_5y(EBIT) * (1 - 0.25) / WACC - net_debt) / shares [WACC, not r]', 'stock_valuations', 13),
       ('ddm', 'Gordon Dividend Discount', 'valuation', 'Research-Backed', 'Shareholder Payout',
        'Williams (1938); Gordon & Shapiro (1956, Mgmt Sci); Gordon (1959, REStat)', 'DPS_0 * (1 + g_div) / (r - g_div)', 'stock_valuations', 14),
       ('total_payout_ddm', 'Total Payout (Div + Buyback) DDM', 'valuation', 'Research-Backed', 'Shareholder Payout',
@@ -1105,6 +1111,11 @@ data:
     ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS academic_methods       INT;
     ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS all_fair_value         DOUBLE PRECISION;
     ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS all_methods            INT;
+    ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS valuation_iqr          DOUBLE PRECISION;
+    ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS valuation_mad          DOUBLE PRECISION;
+    ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS valuation_min          DOUBLE PRECISION;
+    ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS valuation_max          DOUBLE PRECISION;
+    ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS valuation_dispersion_pct DOUBLE PRECISION;
 
     -- Dedicated hypertable for per-stock daily scientific diagnostics, dual archetypes & multibagger scores.
     CREATE TABLE IF NOT EXISTS stock_scientific_metrics (
@@ -1192,7 +1203,8 @@ data:
       SELECT symbol, universe, ts, close, graham, peer_multiple, fcf_yield,
              dcf, ddm, epv, residual_income, peg_lynch, damodaran_fcff,
              graham_growth, fair_value, upside_pct, methods, discount_rate,
-             growth_used,
+             growth_used, valuation_iqr, valuation_mad, valuation_min,
+             valuation_max, valuation_dispersion_pct,
              (coalesce((graham          > close)::int, 0) +
               coalesce((peer_multiple   > close)::int, 0) +
               coalesce((fcf_yield       > close)::int, 0) +
@@ -1237,3 +1249,25 @@ data:
       tx2_ssd_pct   DOUBLE PRECISION
     );
     CREATE INDEX IF NOT EXISTS ix_disk_baseline_ts ON app.disk_baseline (recorded_at);
+  28-valuation-methods-audit.sql: |
+    -- ADR 0026 amendment: per-method valuation audit table for debugging and
+    -- dispersion analysis. One row per (symbol, ts, method_key) storing the
+    -- raw method value, validity, NULL reason, growth assumption and discount
+    -- rate used. Enables reconstruction of every valuation calculation.
+    CREATE TABLE IF NOT EXISTS stock_valuation_methods (
+      symbol           TEXT NOT NULL,
+      ts               TIMESTAMPTZ NOT NULL,
+      method_key       TEXT NOT NULL,
+      method_value     DOUBLE PRECISION,
+      valid            BOOLEAN NOT NULL,
+      null_reason      TEXT NOT NULL DEFAULT '',
+      growth_assumption DOUBLE PRECISION,
+      discount_rate_used DOUBLE PRECISION,
+      PRIMARY KEY (symbol, ts, method_key)
+    );
+    SELECT create_hypertable('stock_valuation_methods', 'ts', if_not_exists => TRUE);
+    SELECT set_chunk_time_interval('stock_valuation_methods', INTERVAL '365 days');
+    GRANT SELECT ON stock_valuation_methods TO grafana_ro;
+    GRANT SELECT ON stock_valuation_methods TO telegram_app;
+    CREATE INDEX IF NOT EXISTS ix_stock_valuation_methods_key
+      ON stock_valuation_methods (method_key, ts);
