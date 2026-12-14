@@ -4,7 +4,7 @@
 > the linked docs — this file is the index + status. Maintained per AGENTS.md docs
 > discipline: mark items ✅ with a date (and where the completion is recorded) when
 > done; prune ✅ lines into the relevant doc's history at housekeeping time.
-> **Last reviewed: 2026-11-26** (owner: "complete all that can be done"): workstation backup pulls found dead since
+> **Last reviewed: 2026-12-13** (owner: "complete all that can be done"): workstation backup pulls found dead since
 > 11-12 and fixed (cron pointed at the pre-reorg folder; `pull-k3s-backup.sh` had a quoting bug, so the N100 control
 > plane had **no backup at all** from 11-16 to 11-26); control-plane restore **rehearsed** (scratch container, 2 s to a
 > serving API, 36/36 CronJobs, CA matches); price audit clean (0 mismatches); the 11-17/18 failed runs left no gap.
@@ -29,8 +29,7 @@
 > ~~TX2 SSH credential stale~~ (false alarm: wrong SSH user, corrected below), Orin nodes unmonitored (no nodewatch/host-cron/SSH alias), workstation clock
 > skew.** **Node-local schedules are America/Los_Angeles — UTC−7 summer / UTC−8 winter**, so every node-local job's
 > UTC instant shifts by an hour at the DST boundary (only `telegram-digest` + `llm-narrative` are explicit IST).
-> **Voice manifests are blocked**: they select `hardware: orin` but the Orin nodes are labelled `hardware=orin-cpu`
-> with taint key `gpu=orin` — see the Orin project row.
+> **Voice manifests fixed (2026-11-17):** they select `hardware=orin-gpu` and tolerate `gpu=orin`; `stt-service:v3` + `tts-service:v2` live on orin1 since 2026-11-19 — see the Orin project row.
 > **Last full review: 2026-11-13** (owner: "fix all the problems found … also fix followups"): **orin2 in service**
 > (data v7 + light v1 imported, uncordoned, fx + factors canaries ran ON orin2). **Corporate-actions backfill COMPLETE**
 > (cursor cleared, 1,140 symbols, 245 adj rows) → universe expansion ✅. **`marketdata-data:v7`**: price writers never store
@@ -189,7 +188,7 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
 | ✅ **pi2 post-transfer role** | **Decided 2026-11-15: plain worker for CPU jobs.** pi2 is already a Ready worker against k3s-cp (k3s-agent service created, `K3S_URL` repointed from pi2 to k3s-cp, uncordoned). Import `data` + `light` images on pi2 as the next image cycle comes around. | small session | Control plane migration complete ✅ |
 | **Orins GPU-only (decided 2026-11-15)** | **Applied.** Floating CronJobs moved off orin2 back to pi1/pi3/pi2. orin1 and orin2 are GPU-only workers for voice (STT/TTS) + robotics. Both tainted **`gpu=orin:NoSchedule`** (verified live 2026-11-19 — not `PreferNoSchedule`: CPU jobs cannot overflow onto them). nodewatch + node-stats were NOT in place until 2026-11-19 (this row said they were); access is `ssh orin1`/`ssh orin2`, no ops-tools password slot. Keep `data` + `light` NOT imported on orin2 (no market-data jobs run there). Update `docs/node-roles.md` §1/§3 when applied | small session | Orins wired + monitored; pi2 a worker, or the 4th Pi joined, so the Pis have the room |
 | **4th Pi worker (spare Pi 3, 870 EVO boot)** | Added 2026-11-15. 64-bit Pi OS on the 870 EVO over USB (Pi 3 B: check `otp_dump` 17: = `3020000a`), cgroup memory flags, reserved IP; name `pi4` or `pi3b`. **Join it after the control-plane move.** Cordon it until `data` + `light` are imported; every later image cycle imports on it too. Add it to nodewatch/node-stats, `.hosts.env` and `_creds.py`. Prep: workspace `hardware/INVENTORY.md` §3.3 | small session | Control plane on `k3s-cp`; a switch port |
-| **Second watcher host (A29 / AR-12)** | pi0 is the only out-of-cluster alert path. **Decided 2026-11-15: a Vostro (remote site)** pings the home nodes over Tailscale and sends a Telegram alert when the whole home site goes dark. That covers home power and uplink loss, which no home host can. Optionally the 4th Pi also runs `nodewatch.sh` as a host cron to cover a pi0 failure. Normally-closed relay if it ever drives power control. | small session | Vostro has Debian (roadmap H1 bench work; the RAM upgrade isn't needed) |
+| **Second watcher host (A29 / AR-12)** | pi0 is the only out-of-cluster alert path. **Decided 2026-11-15: a Vostro (remote site)** pings the home nodes over Tailscale and sends a Telegram alert when the whole home site goes dark. That covers home power and uplink loss, which no home host can. Optionally the 4th Pi also runs `nodewatch.sh` as a host cron to cover a pi0 failure. Normally-closed relay if it ever drives power control. | small session | Vostro has 8 GB RAM (upgraded); Debian 13 netinstall pending (roadmap H1) |
 
 ---
 
@@ -518,7 +517,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
 - [x] ✅ 2026-11-19 **`.hosts.env` Orin addresses are current** — `ORIN1_IP`/`ORIN2_IP` equal the nodes' IPv4 InternalIP. (A node reports IPv4 and IPv6 together in `.status.addresses`; take the IPv4 when scripting against it.)
 - [x] ✅ 2026-11-24 **Stale-feed false alarm fixed — `pipeline-health` rescheduled after same-day feeders.** Root cause: `pipeline-health` ran at 01:45 PST, before `stock-screener` (02:15 PST) and `nse-fetcher` (11:15 PST) wrote Monday's bars, so Friday data (>96 h old) flagged `nse_indices` and `stock_scores` as `fresh=false`. Data was never stale — both feeds had Nov 23 bars. Fix: `pipeline-health` schedule `45 1 * * *` → `0 13 * * *` PST (after nse-fetcher 11:15), `ml1-anomalies` `0 2 * * *` → `0 14 * * *` PST (after pipeline-health; it reads the heartbeat). Applied to live CronJobs via `kubectl apply`; verified `HEALTH-OK fresh=16/16`, stale count = 0. Docs updated: ops manual §3 schedule table, schema-configmap heartbeat comment, telegram cronjob header.
 
-- [ ] 🤔 **Open Data & Accounting Enhancements (`DG-20`, `EV-19`, `EV-20`):** EV-19/EV-20 ✅ tested (FAIL); DG-20 data half ✅; **remaining = owner decision** on the net-debt bridge (below).
+- [x] ✅ **Open Data & Accounting Enhancements (`DG-20`, `EV-19`, `EV-20`):** EV-19/EV-20 ✅ tested (FAIL); DG-20 **data half ✅ + net-debt bridge ✅** (2026-12-13). ADR 0026/0030 amended: `epv`, `damodaran_fcff`, `ev_ebitda_peer`, `owner_earnings` now net debt (`max(total_debt − cash_and_equivalents, 0)`); dispersion stats (IQR/MAD/min/max) stored per row; per-method audit table `stock_valuation_methods` (schema key 28); minimum 3 core methods for fair_value; Lynch PEG NULL when growth ≤ 0; Easton MPEG labelled as approximation; per-market ERP (US 4.5% / IN 5.5%) and terminal growth (US 2.5% / IN 4.0%); hard constraints r > g_T and WACC > g_T; valuation-watch alert adds ≥ 2 method families + ≤ 50% dispersion guards. Commit 7206beb on feat/telegram-v4-market-views.
   1. ✅ data half 2026-11-12: `cash_and_equivalents` added to `EDGAR_MAP` + `YF_MAP` in `stock_fundamentals.py` (`marketdata-data:v6`; fills on the Saturday `stock-fundamentals` run). NSE results filings carry no balance sheet, so India cash comes from the yfinance leg only. 🤔 **Owner:** switching `epv`/`damodaran_fcff`/`ev_ebitda_peer`/`owner_earnings` to net debt reverses ADR 0026/0030's deliberate no-cash-credit stance — needs an ADR amendment, not done. **Cash & Short-Term Investments (`cash_and_equivalents`, `DG-20`):** Add `CashAndCashEquivalentsAtCarryingValue` / `CashCashEquivalentsAndShortTermInvestments` to `EDGAR_MAP` in `stock_fundamentals.py` and `nse_fundamentals.py` if exact `net_debt = total_debt - cash` is desired for `ev_ebitda_peer`, `damodaran_fcff`, `epv`, and `owner_earnings` (currently uses gross `total_debt` without cash credit by design per ADR 0026 / ADR 0030).
   2. **Post-Earnings-Announcement Drift (`EV-19` PEAD / SUE):** Compute standardized quarterly EPS surprise (`SUE = (EPS_q - EPS_{q-4}) / sigma`) on the filing date using `earnings_calendar` (Schema 19) + quarterly `financial_facts` (`duration_days BETWEEN 75 AND 105`), and test against `ev0.py` §5 acceptance rules. ✅ **Tested 2026-11-12** (`ev0.py export-pit`/`run-pit`, roadmap §5c): **FAIL §5** — SP500 IC 0.007 (t 1.0), NIFTY500 0.028 (t 2.7, biased universe); event date = `filed` (earnings_calendar has no history). Re-run NIFTY after EV-1 India.
   3. **Point-in-Time Fundamental Panel Backtest (`EV-20`):** Reconstruct historical Value and Quality factor sleeves at each month-end from first-filed `financial_facts` in `ops-tools/ev0.py` to test fundamental sleeves with the same Newey-West / Fama-MacBeth rigor as price signals. ✅ **Tested 2026-11-12** (roadmap §5c): **FAIL §5** — SP500 value IC 0.004 (t 0.4), quality 0.006 (t 0.7); best component FCF yield t 1.8. India sleeves partial (NSE feed has no balance sheet). Composite unchanged.
@@ -550,15 +549,16 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   recreated (`tailscale serve status` shows the config; `tailscale serve reset` clears it).
 - [x] ✅ 2026-11-13 **orin2 in service** — owner supplied its sudo password (kept out of every file; `runcmd.py` via the
   `SSH_PASS` override). Imported `marketdata-data:v7` + `marketdata-light:v1` (the only images unpinned jobs use;
-  label `hardware=orin-cpu` keeps the `hardware=gpu` jobs off it), uncordoned, and canaried `fx-fetcher` + `factors-fetcher`
+  label `hardware=orin-gpu` keeps the `hardware=gpu` jobs off it), uncordoned, and canaried `fx-fetcher` + `factors-fetcher`
   pinned to orin2 (10/10 pairs; FACTORS-OK 7,681 rows). **Every future data/light image cycle must import on orin2 too**
   (its host key is pinned in `.ssh_known_hosts`; no `.hosts.env` alias and no `_creds.py` password slot yet — add an
   `ORIN2_IP` alias + host-aware password like TX2's when convenient). orin1 stays STT/TTS-only (tainted).
-  **2026-11-15 update:** orin2 now runs **all 31 floating CronJobs** (the scheduler prefers it — 6 CPU / 7.6 GB
-  headroom, untainted, newest images); it also holds `marketdata-data:v8`. **The image obligation is now three nodes:
-  pi1 + pi3 + orin2** — a cycle that misses one produces `ErrImageNeverPull` on whichever node the scheduler picks.
-  **Orin2 holds NO market data and is not a SPOF:** no PVC or hostPath mount on either Orin node; all images exist on
-  pi1/pi3 as fallback; jobs write only to TimescaleDB on tx2. The real gap is *observability* — orin2 isn't pinged by
+  **2026-11-15 update (historical):** orin2 briefly ran floating CronJobs but this was reversed — both Orins are now
+  tainted `gpu=orin:NoSchedule` (GPU-only), so **no market-data CronJobs run on orin1 or orin2**. Image obligation is
+  **pi1 + pi2 + pi3** (verified live 2026-12-13). orin2 holds `marketdata-data:v8` but runs zero user workloads —
+  device plugin only. **Orin2 holds NO market data and is not a SPOF:** no PVC or hostPath mount on either Orin node;
+  all images exist on pi1/pi3 as fallback; jobs write only to TimescaleDB on tx2. The real gap is *observability* —
+  orin2 isn't pinged by
   nodewatch, has no node-stats logger, no SSH alias.
 
 - [x] ✅ ~~**TX2 SSH credential is stale (found 2026-11-15).**~~ **Corrected 2026-11-15 (later): not a credential problem.** The failing call used `ahytx2-desktop` (the TX2's hostname) as the SSH *user*; the user is `ahytx2`. `python3 ops-tools/runcmd.py tx2 ahytx2 …` works, and so does `sudo` with `TX2_PASS`. Live check: up 28 days, eMMC `/` 60%, SSD `/mnt/tx2-ssd` 16%, docker holds `local/*` through `marketdata-data:v8` / `telegram-digest:v42`. Still to do: the §2 fixed-config re-verification. Original (wrong) entry: `python3 ops-tools/runcmd.py tx2 ahytx2-desktop '...'`
@@ -672,7 +672,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   ✅ 2026-10-20 **persistent journald now ON for pi1 + pi2** (owner-approved; 200M cap; RPi OS gotcha + rollback in ops manual §8) —
   the NEXT unexplained hang/reboot is diagnosable: read `journalctl -b -1 -e` on the affected node.
 - [x] ✅ 2026-10-19 **pi2 old images: MOOT** — verified with `ctr images ls`: pi2 holds no `local/*` images at all (and
-  212 G free). The old tracker note (screener v1–v8, health v1–v4, …) is stale; pi2 runs only control-plane system pods.
+  212 G free). The old tracker note (screener v1–v8, health v1–v4, …) is stale; pi2 runs worker pods only (control plane moved to minipc/N100 on 2026-11-16).
   (Its disk is
   4 % used, so no pressure; if ever pruned, remove named tags one by one (ops manual §8), in a quiet window, never `--prune`. Note: pi2's copies were the
   only remaining source for fdi-watch/fiidii/fx/rbi during the incident. ✅ 2026-10-18: **every one of the 16 live images now has a tarball on the
@@ -1040,7 +1040,7 @@ Full evidence and rationale: `architecture-review-2026-10-10.md`. Order = its §
   - Off-site copy: **destination decided 2026-11-15: a Vostro's SATA HDD at the remote site**, via a nightly `restic`-encrypted
     push over Tailscale of the TimescaleDB dump and the k3s archive. Encryption is mandatory: dumps hold `bot_users` chat ids and the
     k3s archive holds the join token. SMART-check the 2019 HDD first. Cloudflare R2 (SaaS plan) can be the second off-site copy
-    later. Later, after the Vostro RAM upgrade: a periodic off-site restore drill (`pg_restore` + row counts). Roadmap H2.
+    later. A periodic off-site restore drill (`pg_restore` + row counts). Roadmap H2.
 - [ ] 🔶 **AR-11 (Phase 0)** fix `pg-backup` — **applied + canary-validated 2026-10-11 ~23:40 UTC (not by this session — applied
   by the owner or another session; I only found it)**: live spec carries the new script; pi3 holds `marketdata-2026-10-11.dump`
   (171 MB) + `.sha256` (`sha256sum -c` OK 2026-10-12), the 0-byte 10-10 file and the 10-03 dump are gone. The CronJob is still
