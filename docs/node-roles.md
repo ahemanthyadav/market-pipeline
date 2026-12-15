@@ -242,50 +242,49 @@ rule 6), so a floating job only works on a node that has imported its image.
 | **pi3** | `pg-backup` `30 1 * * *` | pinned (`kubernetes.io/hostname: pi3`; dumps live on its SSD) |
 | **pi1** | `telegram-digest` `0 8 * * *` (IST), `telegram-alerts` `45 2 * * *` | pinned (`pi1`) |
 | **k3s-cp** | none | tainted `CriticalAddonsOnly=true:NoExecute` — no workloads schedule here |
-| **orin2** | none | tainted `gpu=orin:NoSchedule` — reserved for voice (STT/TTS) + robotics; no market-data CronJobs |
-| **orin1** | `stt-service`, `tts-service` (Deployments, `nodeName: orin1`) | tainted `gpu=orin:NoSchedule` — voice layer only |
-| **pi1 or pi3 or pi2** | the 31 floating jobs below | valid landing zones (image must be imported) — floating work moved off orin2 |
+| **orin1 / orin2** | none | **Removed from k3s** (2026-12-14); now standalone systemd + Docker voice services, DOWN since 2026-11-27 power cut |
+| **pi1 or pi3 or pi2** | the 31 floating jobs below | valid landing zones (image must be imported) — floating work runs on pi1/pi2/pi3 only |
 | **pi0** | none | not a k3s node |
 
 Pinned jobs, last scheduled (UTC, 2026-11-16): sentiment-scorer 08:15 · headline-ner 08:45 · pg-backup 09:30
 (`BACKUP-OK`, dump `marketdata-2026-11-15.dump` 539 MiB) · telegram-digest 02:30 · telegram-alerts 10:45.
 
-**Floating jobs (31).** "Seen on" = the node of the retained pods. Every floating job's pods are on **pi1/pi3/pi2** as of 2026-11-16. Before 2026-11-13 they mostly landed on pi1/pi3; orin2 held the bulk from 2026-11-13 until floating jobs were moved off orin2 when it became GPU-only for voice/robotics. Floating jobs can reschedule to any of pi1/pi3/pi2 that hold the image. (`telegram-digest` is listed for completeness — it is the one pinned job in this table.)
+**Floating jobs (31).** "Seen on" = the node of the retained pods. Every floating job's pods are on **pi1/pi3/pi2** as of 2026-12-14. Before 2026-11-13 they mostly landed on pi1/pi3; orin2 held the bulk from 2026-11-13 until floating jobs were moved off orin2 when it became GPU-only for voice/robotics (2026-11-19). Orin nodes were removed from k3s entirely on 2026-12-14. Floating jobs can reschedule to any of pi1/pi3/pi2 that hold the image. (`telegram-digest` is listed for completeness — it is the one pinned job in this table.)
 
-| CronJob | Schedule (node-local) | Last scheduled (UTC, 2026-11-15) | Seen on |
+| CronJob | Schedule (node-local) | Last scheduled (UTC, 2026-12-14) | Seen on |
 |---|---|---|---|
-| yfinance-fetcher | `30 22 * * *` | 11-15 06:30 | orin2 |
-| fx-fetcher | `0 23 * * *` | 11-15 07:00 | orin2 |
-| yields-fetcher | `15 23 * * *` | 11-15 07:15 | orin2 |
-| rates-fetcher | `20 23 * * *` | 11-15 07:20 | orin2 |
-| stock-prices | `30 23 * * *` | 11-15 07:30 | orin2 |
-| news-fetcher | `45 23 * * *` | 11-15 07:45 | orin2 |
-| rbi-fetcher | `0 7 * * *` | 11-15 15:00 | orin2 |
-| nse-fetcher | `15 11 * * *` | 11-15 19:15 | orin2 |
-| nse-fundamentals | `0 10 * * 0` | 11-15 18:00 | orin2 |
-| fiidii-fetcher | `0 14 * * *` | 11-14 22:00 | orin2 |
-| ta-compute | `30 0 * * *` | 11-15 08:30 | orin2 |
-| news-embed | `0 1 * * *` | 11-15 09:00 | orin2 |
-| pipeline-health | `45 1 * * *` | 11-15 09:45 | orin2 |
-| ml1-anomalies | `0 2 * * *` | 11-15 10:00 | orin2 |
-| stock-metrics | `0 2 * * *` | 11-15 10:00 | orin2 |
-| stock-valuation | `10 2 * * *` | 11-15 10:10 | orin2 |
-| stock-screener | `15 2 * * *` | 11-15 10:15 | orin2 |
-| stock-report | `30 2 * * *` | 11-15 10:30 | orin2 |
-| ml7b-per-symbol | `45 2 * * 6` | 11-14 10:45 | orin2 |
-| prediction-tracker | `40 2 * * *` | 11-15 10:40 | orin2 |
-| ml3-volatility | `0 3 * * *` | 11-15 11:00 | orin2 |
-| llm-narrative | `40 7 * * *` (Asia/Kolkata) | 11-15 02:10 | orin2 |
-| telegram-digest | `0 8 * * *` (Asia/Kolkata) | 11-15 02:30 | **pi1** (pinned) |
-| accuracy-check | `30 12 * * 0` | 11-08 20:30 | pi3 (last run; next due Sun) |
-| earnings-calendar | `0 12 * * 0` | 11-08 20:00 | pi3 (last run; next due Sun) |
-| research-watcher | `0 13 * * 1` | 11-09 21:00 | pi3 (last run; next due Mon) |
-| universe-refresh | `0 9 * * 0` | 11-15 17:00 | orin2 |
-| intraday-fetcher | `10 * * * *` (hourly) | 11-15 19:10 | orin2 |
-| factors-fetcher | `0 11 2 * *` | 11-02 19:00 | orin2 |
-| membership-history | `30 11 2 * *` | 11-02 19:30 | orin2 |
-| fdi-watch | `0 9 1 * *` (monthly) | 11-01 17:00 | orin2 |
-| stock-fundamentals | `0 6 * * 6` | 11-14 14:00 | orin2 |
+| yfinance-fetcher | `30 22 * * *` | 12-14 06:30 | pi2 |
+| fx-fetcher | `0 23 * * *` | 12-14 07:00 | pi2 |
+| yields-fetcher | `15 23 * * *` | 12-14 07:15 | pi2 |
+| rates-fetcher | `20 23 * * *` | 12-14 07:20 | pi2 |
+| stock-prices | `30 23 * * *` | 12-14 07:30 | pi2 |
+| news-fetcher | `45 23 * * *` | 12-14 07:45 | pi2 |
+| rbi-fetcher | `0 7 * * *` | 12-14 15:00 | pi2 |
+| nse-fetcher | `15 11 * * *` | 12-14 19:15 | pi2 |
+| nse-fundamentals | `0 10 * * 0` | 12-14 18:00 | pi2 |
+| fiidii-fetcher | `0 14 * * *` | 12-13 22:00 | pi2 |
+| ta-compute | `30 0 * * *` | 12-14 08:30 | pi2 |
+| news-embed | `0 1 * * *` | 12-14 09:00 | pi2 |
+| pipeline-health | `45 1 * * *` | 12-14 09:45 | pi2 |
+| ml1-anomalies | `0 2 * * *` | 12-14 10:00 | pi2 |
+| stock-metrics | `0 2 * * *` | 12-14 10:00 | pi2 |
+| stock-valuation | `10 2 * * *` | 12-14 10:10 | pi2 |
+| stock-screener | `15 2 * * *` | 12-14 10:15 | pi2 |
+| stock-report | `30 2 * * *` | 12-14 10:30 | pi2 |
+| ml7b-per-symbol | `45 2 * * 6` | 12-14 10:45 | pi2 |
+| prediction-tracker | `40 2 * * *` | 12-14 10:40 | pi2 |
+| ml3-volatility | `0 3 * * *` | 12-14 11:00 | pi2 |
+| llm-narrative | `40 7 * * *` (Asia/Kolkata) | 12-14 02:10 | pi2 |
+| telegram-digest | `0 8 * * *` (Asia/Kolkata) | 12-14 02:30 | **pi1** (pinned) |
+| accuracy-check | `30 12 * * 0` | 12-08 20:30 | pi3 (last run; next due Sun) |
+| earnings-calendar | `0 12 * * 0` | 12-08 20:00 | pi3 (last run; next due Sun) |
+| research-watcher | `0 13 * * 1` | 12-09 21:00 | pi3 (last run; next due Mon) |
+| universe-refresh | `0 9 * * 0` | 12-14 17:00 | pi2 |
+| intraday-fetcher | `10 * * * *` (hourly) | 12-14 19:10 | pi2 |
+| factors-fetcher | `0 11 2 * *` | 12-02 19:00 | pi2 |
+| membership-history | `30 11 2 * *` | 12-02 19:30 | pi2 |
+| fdi-watch | `0 9 1 * *` (monthly) | 12-01 17:00 | pi2 |
+| stock-fundamentals | `0 6 * * 6` | 12-14 14:00 | pi2 |
 
 The weekly/monthly jobs (`accuracy-check`, `earnings-calendar`, `research-watcher`, `universe-refresh`, `factors-fetcher`,
 `membership-history`, `fdi-watch`, `ml7b-per-symbol`, `stock-fundamentals`) only run on their weekday — a stale
@@ -305,7 +304,7 @@ One-off Jobs (manual): `restore-drill` (pi3), `timescaledb-schema` (floating), b
 | **pi2** | root cron `*/5`: `node-stats-log.sh`. `/etc/cron.d/e2scrub_all`. |
 | **pi3** | root cron `*/5`: `node-stats-log.sh`. `/etc/cron.d/e2scrub_all`. |
 | **tx2** | root cron `*/5`: `node-stats-log.sh`. `/etc/cron.d/anacron` (+ Ubuntu daily/weekly: apport, update-notifier, etc.). |
-| **orin1 / orin2** | root cron `*/5`: `node-stats-log.sh` (added 2026-11-19, AR-12 applied late). Both pinged by pi0's `nodewatch.sh`. |
+| **orin1 / orin2** | **Removed from k3s (2026-12-14).** Now run standalone: `node-stats-log.sh` via root cron `*/5`; `stt-service` (orin1) and `tts-service` (orin2) as systemd + Docker services. Both pinged by pi0's `nodewatch.sh`. **DOWN since 2026-11-27 power cut.** |
 
 All five Pis/TX2 also run the distro's daily jobs (logrotate — which rotates `stats.csv` weekly — man-db, dpkg) and systemd
 timers (apt-daily, fstrim, e2scrub, tmpfiles). **Unattended upgrades are not installed** (checked on tx2 and pi2): the
@@ -319,35 +318,33 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
 - **Control plane (k3s-cp) down** → no API, no scheduling, CoreDNS gone; running pods keep running but nothing recovers.
 - **pi3 down** → no dashboards, no nightly dump, no restore drill.
 - **pi0 down** → LAN DNS gone *and* the out-of-cluster alert path is silent (this is why a second watcher host is an open question — AR-12).
-- **orin2 down** → no impact on market-data floating CronJobs (they already run on pi1/pi3/pi2 — orin2 is GPU-only).
-  Voice (STT/TTS) + robotics GPU workloads are affected; they reschedule to orin1 if it is up and tainted-tolerant.
-- **orin1 down** → the voice services (`stt-service`, `tts-service`) are down: the bot answers a voice note with “transcription is unavailable — send that as text” and keeps working. pi0's nodewatch reports it.
+- **orin1/orin2 down** → **both DOWN since 2026-11-27 power cut**. No impact on market-data floating CronJobs (they run on pi1/pi2/pi3 — Orins removed from k3s 2026-12-14). Voice (STT/TTS) + robotics GPU workloads are down.
 - **Shared charger:** pi1/pi2/pi3 dropped together on 2026-10-10 while pi0 stayed up — the power supply is a single
   point of failure across all of them (tracker §1).
 - **No registry:** an image missing on a node gives `ErrImageNeverPull`; keep the "which node has which image" list true.
-- **Single image source of truth is now three nodes** (pi1, pi3, orin2). Every data/light image cycle must be imported on
+- **Single image source of truth is now three nodes** (pi1, pi2, pi3). Every data/light image cycle must be imported on
   **all three**, or floating jobs start failing with `ErrImageNeverPull` on whichever node the scheduler picks.
 
 ## 5. Current state (live check 2026-12-14)
 
 - **Nodes (2026-12-14):** k3s-cp (node `minipc`, N100 bare metal) is the control plane, Ready, tainted `CriticalAddonsOnly=true:NoExecute`;
-  workers pi1/pi2/pi3/tx2 Ready against k3s-cp (`K3S_URL` repointed from pi2 to k3s-cp); orin1/orin2 DOWN (unreachable since 2026-11-27 power cut);
+  workers pi1/pi2/pi3/tx2 Ready against k3s-cp (`K3S_URL` repointed from pi2 to k3s-cp); orin1/orin2 **removed from k3s (2026-12-14), now standalone systemd+Docker voice services, DOWN since 2026-11-27 power cut**;
   pi0 up but not a k3s node.
-  Versions: server k3s-cp v1.37.2+k3s1 (since 2026-11-26); agents pi1/pi2/pi3 v1.37.2 (same day); orin1/orin2 — k3s not installed (DOWN); tx2 pinned v1.35.3+k3s1 (cgroup v1).
+  Versions: server k3s-cp v1.37.2+k3s1 (since 2026-11-26); agents pi1/pi2/pi3 v1.37.2 (same day); orin1/orin2 — k3s agent removed (standalone); tx2 pinned v1.35.3+k3s1 (cgroup v1).
 - **CronJobs: all 36 active, none suspended**, no failed or pending pods.
 - **Data freshness:** `pipeline_heartbeat` — **16/16 feeds `fresh`** (fx, yields, fred_rates, fiidii_flows, intraday, rbi,
   news_staging, sentiment, nse_indices, stock_prices, stock_scores, stock_fundamentals, ta_indicators, yfinance_batch,
   llm_narrative, llm_gateway).
 - **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (pi3), `telegram-bot` (pi1), `marketview` (pi1),
-  `llm-gateway` (tx2, ns `llm`).
+  `llm-gateway` (tx2, ns `llm`). **Orin voice services:** `stt-service` (orin1:8000), `tts-service` (orin2:8001) — **standalone systemd+Docker, DOWN since 2026-11-27 power cut**.
 - **Backups:** `marketdata-2026-11-15.dump` (539 MiB) + `.sha256` sidecar on pi3's SSD; 28 dumps retained. The
   workstation copy (`ops-tools/pull-backups.py`) and an off-site copy are still open (tracker §1, AR-11).
 - **Host-level:** pi0 load 1.57 (Pi-hole serving), pi1 `throttled=0x0` load 0.73, pi2 `throttled=0x80000` (soft-temp flag
   only) load 0.50, pi3 `throttled=0x0` load 0.37. pi1/pi3 disk at 8 % / 9 %.
 - **Telegram bot** on `telegram-digest:v47` (ADR 0012); `marketview` on `marketview:v16`.
 - **Not re-verified 2026-12-14:** TX2 fixed config only (ops manual §2 re-verification still to do). All agent
-  repoints (pi1, pi2, pi3, tx2 → k3s-cp) completed and verified Ready; orin1/orin2 repoints pending (nodes DOWN).
-- **Not re-verified:** per-Pi thermal detail, pi1 24 h power acceptance, orin1/orin2 host state (no SSH alias).
+  repoints (pi1, pi2, pi3, tx2 → k3s-cp) completed and verified Ready; orin1/orin2 k3s agent removed (standalone).
+- **Not re-verified:** per-Pi thermal detail, pi1 24 h power acceptance, orin1/orin2 host state (no SSH alias, DOWN since 2026-11-27 power cut).
 - **Prior event (context, 2026-10-18/20):** site-wide mains power loss 2026-10-18 ~05:55–06:20 UTC (all five machines
   rebooted); pi2 rebooted again 2026-10-20 ~01:56 UTC, cause unknown. Both recovered on their own.
 
