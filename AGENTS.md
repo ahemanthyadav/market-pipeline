@@ -3,7 +3,7 @@
 > **Installing or deploying a new application/service?** First follow the workspace placement rules in `../../PLACEMENT.md`, which lives outside this repo. They say which machine it goes on: pve2 Coolify, the N100's Coolify, or the k3s workers. If the file isn't there, ask the owner.
 
 
-k3s homelab market-data pipeline: 6-node Pi/Jetson k3s cluster (pi1, pi2, pi3, TX2, orin1, orin2 workers; k3s-cp control plane on the N100, bare metal)
+k3s homelab market-data pipeline: 5-node Pi/Jetson k3s cluster (pi1, pi2, pi3, TX2 workers; k3s-cp control plane on the N100, bare metal)
 plus one non-cluster host (pi0 = LAN DNS) ingesting daily market data into TimescaleDB, with Grafana dashboards
 and a Telegram bot/digest. Per-node roles: `docs/node-roles.md`.
 Git repo on `main` (origin GitHub) — conventional commits; never commit credentials or IPs.

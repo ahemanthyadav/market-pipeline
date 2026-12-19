@@ -1,0 +1,60 @@
+<h1 id="claudemd">CLAUDE.md</h1>
+<p>This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.</p>
+<p><strong>Read <code>AGENTS.md</code> (repo root) first — it is the binding ground-rules document</strong> (secrets/IP hygiene, data invariants, pi2 fragility, the no-registry image discipline, DB access pattern, docs discipline). This file adds commands and the cross-file architecture picture; where they overlap, AGENTS.md wins.</p>
+<h2 id="commands">Commands</h2>
+<div class="codehilite"><pre><span></span><code><span class="c1"># Once per clone</span>
+git<span class="w"> </span>config<span class="w"> </span>core.hooksPath<span class="w"> </span>.githooks<span class="w">        </span><span class="c1"># pre-commit secret/IP guard (gitleaks + address checks)</span>
+
+<span class="c1"># Every new shell that touches the cluster</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">KUBECONFIG</span><span class="o">=</span>~/.kube/pi-cluster.yaml
+
+<span class="c1"># Tests — plain unittest scripts, no pytest; each runs standalone with no DB/network</span>
+python3<span class="w"> </span>tests/test_stocks.py<span class="w">                         </span><span class="c1"># one file</span>
+python3<span class="w"> </span>tests/test_stocks.py<span class="w"> </span>IndexQuantTest<span class="w">          </span><span class="c1"># one class</span>
+python3<span class="w"> </span>tests/test_stocks.py<span class="w"> </span>TestClass.test_name<span class="w">     </span><span class="c1"># one test</span>
+bash<span class="w"> </span>tests/run-all.sh<span class="w">                                </span><span class="c1"># everything (globbed; CI uses the same entrypoint)</span>
+
+<span class="c1"># Pre-push gate (both must pass; check run-all&#39;s exit code directly — piping it through tail hides failures)</span>
+python3<span class="w"> </span>ops-tools/workloads.py<span class="w"> </span>--check<span class="w">     </span><span class="c1"># docs tables (schedules, image tags, CronJob counts) agree with manifests</span>
+bash<span class="w"> </span>tests/run-all.sh
+
+<span class="c1"># Extra checks CI also runs (.github/workflows/ci.yml)</span>
+ruff<span class="w"> </span>check<span class="w"> </span>--select<span class="w"> </span>E9,F63,F7,F82<span class="w"> </span>.<span class="w">        </span><span class="c1"># fatal class only; F401 deliberately not enforced</span>
+shellcheck<span class="w"> </span>-S<span class="w"> </span>error<span class="w"> </span><span class="k">$(</span>git<span class="w"> </span>ls-files<span class="w"> </span><span class="s1">&#39;*.sh&#39;</span><span class="k">)</span>
+</code></pre></div>
+
+<p>New test classes must go <strong>before</strong> the <code>if __name__ == "__main__":</code> guard, or they silently never run. Check the "Ran N tests" count went up.</p>
+<p>There is no build step on the workstation. Images are built <strong>on the TX2 node</strong> and distributed as tarballs (ops manual §6, <code>docs/deployment-guide.md</code>; the <code>/rebuild</code> command runs the full cycle).</p>
+<h2 id="architecture-the-big-picture">Architecture (the big picture)</h2>
+<p><strong>Data flow:</strong> 36 CronJobs → TimescaleDB (<code>timescaledb-0</code> StatefulSet on the TX2 SSD, Retain PV) → Grafana, the Telegram bot/digest, and marketview (a sibling repo). Everything runs in the <code>market-data</code> namespace. The k3s cluster has 5 nodes: pi1, pi2 (uncordoned plain worker, ex-control-plane), pi3, tx2. pi0 is DNS only and not a node. Orins run voice-services standalone (no k3s). Who runs what, and the decided-but-not-applied target layout: <code>docs/node-roles.md</code> (§1 live, §1b target).</p>
+<p><strong>Images: a few shared images, not one per feed.</strong> Code lives where it belongs (<code>manifests/ingestion/&lt;feed&gt;/</code>, <code>manifests/stock-screener/scripts/</code>, <code>manifests/ml/</code>, <code>manifests/_common/</code>, <code>ops-tools/ml*.py</code>). It is packaged into shared images defined under <code>manifests/images/{data,light,ml}/</code>, plus <code>manifests/telegram/</code> (<code>local/telegram-digest</code>, which serves the bot Deployment and the digest/alerts CronJobs).
+- Each CronJob selects its script with <code>command: ["python", "&lt;script&gt;.py"]</code>.
+- <strong>The build context is assembled from the Dockerfile's COPY list.</strong> Every COPY'd basename must resolve to exactly one tracked file anywhere in the repo, so script names must stay unique repo-wide.
+- Shared helpers (<code>_common/mdjob.py</code> connect/write_window/job_run, <code>_common/sessions.py</code> exchange calendars) are copied in, not imported across directories.
+- A code change means a new tag in <strong>every</strong> manifest that references that image (<code>grep -r 'local/marketdata-data:' manifests</code>), the §6 cycle, and an import on every node that can run those jobs. Verify the in-image md5 against the repo before rollout.</p>
+<p><strong>Writers are idempotent:</strong> DELETE+INSERT of only their own <code>(key, ts)</code> window, in one transaction. Review findings recur where code deletes a wider window than it rewrites.</p>
+<p><strong>Schema</strong> lives in <code>manifests/timescaledb/schema-configmap.yaml</code> as numbered keys. Apply it by running <code>schema-job.yaml</code> under a <strong>new Job name</strong>; never run DDL in psql or from application code (writers run as <code>pipeline_rw</code>, which has DML only).
+- <strong>Every key is re-applied on every run.</strong> An older key must never undo a newer one: if a later key widens a view, guard the earlier definition with <code>to_regclass(...) IS NULL</code>.
+- A role must be created at or before the first key that GRANTs to it.
+- <code>tests/test_manifest_safeguards.py</code> (<code>SchemaReapplySafety</code>) enforces both. The job fails with <code>SCHEMA-FAIL &lt;file&gt;</code>.
+- Applications read the <code>v_*</code> contract views (<code>docs/database-contract.md</code>, ADR 0032), which carry the rule-9 <code>ts &gt;=</code> bound.</p>
+<p><strong>Telegram layer</strong> (<code>manifests/telegram/</code>):
+- <code>bot.py</code>: the two-way listener.
+- <code>digest.py</code> + <code>alerts.py</code>: CronJobs.
+- <code>router.py</code>: deterministic routing first, then an AI fallback.
+- <code>stocks.py</code>: message layout; must fit <code>PHONE_WIDTH</code> 38 and show how every derived number was computed.
+- <code>resolver.py</code>/<code>nicknames.py</code>: symbol resolution.
+- <code>users.py</code>: the access registry.
+- <code>factcheck.py</code> gates every LLM narrative. A number passes only if it equals a fact rounded or truncated to the decimals written, or its percent form. It also ships in the llm ConfigMap via <code>ops-tools/apply-llm.sh</code>.
+- Every handler call in <code>bot.handle()</code> must go through <code>run_command()</code>, which enforces the owner-only <code>ADMIN</code> check. Routing paths must not call <code>COMMANDS[...]</code> directly.</p>
+<p><strong>Tests</strong> insert the manifest directory into <code>sys.path</code> and exercise pure logic against scripted fakes; no cluster needed. Keep new logic in pure functions testable without a connection. A fake that ignores the SQL it receives cannot catch query bugs (e.g. the <code>DISTINCT ON</code> key); when the SQL is the point, make the fake honour it.</p>
+<p><strong>Docs are the record of truth.</strong>
+- <code>docs/README.md</code> indexes every doc with a read/update-when table.
+- <code>docs/pending-tasks.md</code> is the single task tracker; mark items ✅ with a date and update the owning doc in the same session.
+- <code>ops-tools/workloads.py --check</code> mechanically enforces doc/manifest agreement.
+- Long-lived decisions go in <code>docs/adr/</code> (33 ADRs; load-bearing ones are listed in AGENTS.md).</p>
+<p><strong>Ops tooling</strong> (<code>ops-tools/</code>):
+- <code>runcmd.py</code>/<code>getfile.py</code>/<code>putfile.py</code> SSH helpers resolve node aliases from gitignored <code>.hosts.env</code> and credentials from <code>.secrets.env</code> via <code>@@KEY@@</code> tokens. Never put real IPs or passwords on a command line or in tracked files.
+- <code>runcmd.py</code> exits 4 when the remote command fails.
+- <code>ev0.py</code> is the gate for any scoring/ML change (evidence roadmap §5). Point-in-time joins must key on the filing date, not <code>period_end</code>.</p>
+<p><strong>Agent roster, slash commands and maintenance skills</strong> are defined under <code>.opencode/</code> and listed in AGENTS.md. Prefer the listed skills (<code>canary-validate</code>, <code>cluster-mutation</code>, <code>backfill-resume</code>, <code>sql-conventions</code>, <code>commit-and-changelog</code>, <code>adr</code>) over re-deriving their checklists.</p>

@@ -1273,3 +1273,30 @@ data:
     GRANT SELECT ON stock_valuation_methods TO telegram_app;
     CREATE INDEX IF NOT EXISTS ix_stock_valuation_methods_key
       ON stock_valuation_methods (method_key, ts);
+  29-provider-health.sql: |
+    -- P2 provider health tracking (2026-12-19, finrobot-integration-plan.md § P2).
+    -- One row per (feed, ts) per fetcher run; written by mdjob.record_provider_health().
+    -- Hypertable with 1-day chunks; 90-day retention drops whole stale chunks.
+    CREATE TABLE IF NOT EXISTS provider_health (
+      feed        TEXT NOT NULL,
+      ts          TIMESTAMPTZ NOT NULL DEFAULT now(),
+      status      TEXT NOT NULL CHECK (status IN ('ok','fail','timeout','partial')),
+      latency_ms  INTEGER,
+      error_text  TEXT,
+      rows_written INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (feed, ts)
+    );
+    SELECT create_hypertable('provider_health', 'ts', if_not_exists => TRUE);
+    SELECT set_chunk_time_interval('provider_health', INTERVAL '1 day');
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM timescaledb_information.jobs
+        WHERE hypertable_name = 'provider_health' AND proc_name = 'policy_retention'
+      ) THEN
+        PERFORM add_retention_policy('provider_health', INTERVAL '90 days');
+      END IF;
+    END $$;
+    GRANT SELECT ON provider_health TO grafana_ro;
+    GRANT SELECT ON provider_health TO telegram_app;
+    GRANT INSERT ON provider_health TO pipeline_rw;

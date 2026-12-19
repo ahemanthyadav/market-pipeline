@@ -521,6 +521,11 @@ each with a regression test that fails on the old code. **Deploy is still pendin
 - [x] ✅ 2026-11-19 **marketview v16 LIVE on pi1** (marketview `96ae712`, same branch): pool of 3 read-only DB connections (was one
   shared connection) + 10-minute per-universe cache of the `/api/ideas` payload (bounded: 5 entries × ~0.7 MB). `/api/ideas` 2.3–3.5 s
   cold → 0.4–1.3 s warm on pi1; pod 72Mi/192Mi; all canaries + browser check green. Rollback = v15 or v14 (both still imported).
+- [x] ✅ **marketview Kronos prediction overlay** (`feat/kronos-overlay`): new `/api/kronos/{symbol}` endpoint calls the Kronos inference
+  service (`minipc:8081`, overridable via `KRONOS_HOST`/`KRONOS_PORT`, no IP in tracked files), converts `s1_logits`/`s2_logits` to a short
+  predicted price path, and overlays it (dashed, anchored to today's price) on the dossier price chart behind a toggle. Stdlib `urllib`
+  only (no new deps, 192 MiB ceiling); hermetic tests added. Degrades gracefully if the service is down. Rides the next marketview
+  image cycle (tag bump → v17, no-registry §6 cycle).
 - [ ] 🤔 **marketview `/ideas` owner decisions:** (1) Buy/Hold/Sell labels vs marketview AGENTS.md rule 7 ("label, never
   editorialize") — record the exception in the rule or rename the labels; (2) weights/thresholds are unvalidated constants —
   snapshot the signal as a `prediction_snapshots` kind so `/scorecard` can test it (Phase 2 in the marketview doc); (3) merge + push

@@ -31,7 +31,7 @@ kubectl get pods -A | grep -Ev "Running|Completed"   # the exceptions list IS th
 
 Intended state per node: pi0 `pihole-FTL`+`unbound` active (DNS is the
 fleet's egress dependency — a down pi0 crash-loops the telegram bot via DNS
-resolution); pi2 `k3s` (server) active, **cordoned**, load < 2; workers
+resolution); pi2 `k3s-agent` active, plain worker (ex-control-plane), load < 2; workers
 `k3s-agent` active; TX2 root disk < 85% (prune docker at 85, ops manual §7).
 
 ## 2. Reading the throttle hex

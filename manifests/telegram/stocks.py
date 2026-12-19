@@ -30,6 +30,7 @@ import html
 import math
 import os
 import re
+import statistics
 from datetime import datetime, timedelta, timezone
 
 TOP_N = 20                    # "the shortlist" for movers / track record
@@ -988,13 +989,39 @@ VALUATION_METHODS = (
     ("owner_earnings", "Owner earnings", "Practitioner"),
     ("ev_ebitda_peer", "EV/EBITDA peer", "Practitioner"),
     ("epv", "Greenwald EPV", "Research-Backed"),
-    ("residual_income", "Residual income / justified P/B", "Research-Backed"),
+    ("residual_income", "Damodaran Residual Income", "intrinsic"),
     ("intangible_ri", "Intangible RI (Peters–Taylor)", "Research-Backed"),
     ("easton_mpeg", "Easton MPEG", "Research-Backed"),
     ("damodaran_fcff", "Damodaran FCFF", "Research-Backed"),
     ("ddm", "Gordon DDM", "Research-Backed"),
     ("total_payout_ddm", "Buyback + Div DDM", "Research-Backed"),
+    ("lbo", "LBO (exit EV − net debt)", "Practitioner"),
 )
+
+
+def _reconcile_flags(valuations: dict, threshold: float = 0.30) -> dict:
+    """
+    Cross-method reconciliation (compute-on-the-fly, no DB touch): the median of
+    the non-None method values, with a per-method outlier flag when the method
+    deviates more than `threshold` (default 30%) from that median.
+
+    Returns {method_key: {"value": v, "outlier": bool, "deviation_pct": float}}.
+    Mirrors valuation.reconcile_methods so stocks.py stays importable without
+    mdjob/psycopg (see tests/test_stocks.py).
+    """
+    values = [v for v in valuations.values() if v is not None]
+    if len(values) < 3:
+        return {k: {"value": v, "outlier": False, "deviation_pct": 0.0}
+                for k, v in valuations.items()}
+    median = statistics.median(values)
+    out = {}
+    for k, v in valuations.items():
+        if v is None:
+            out[k] = {"value": None, "outlier": False, "deviation_pct": 0.0}
+        else:
+            dev = abs(v - median) / median if median != 0 else 0.0
+            out[k] = {"value": v, "outlier": dev > threshold, "deviation_pct": dev}
+    return out
 
 
 def valuation_text(q, arg):
@@ -1002,7 +1029,7 @@ def valuation_text(q, arg):
 
     Reads v_latest_valuations (the 4-day bound lives inside the view, rule 9).
     Shows the close, the median fair value + upside, practitioner vs academic
-    medians, and all 15 methods with each one's per-share value, flagging the
+    medians, and all 16 methods with each one's per-share value, flagging the
     methods that sit above today's close. Descriptive only (ADR 0026) — never
     advice, never a score input.
     """
@@ -1023,7 +1050,7 @@ def valuation_text(q, arg):
             "valuation_iqr, valuation_mad, valuation_min, valuation_max, "
             "valuation_dispersion_pct, methods_above_close, "
             "ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri, "
-            "total_payout_ddm, practitioner_fair_value, practitioner_methods, "
+            "total_payout_ddm, lbo, practitioner_fair_value, practitioner_methods, "
             "academic_fair_value, academic_methods, all_fair_value, all_methods "
             "FROM v_latest_valuations WHERE symbol = %s",
             (symbol,),
@@ -1054,11 +1081,12 @@ def valuation_text(q, arg):
      valuation_dispersion_pct, methods_above_close) = row[:23]
     if schema25:
         (ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri,
-         total_payout_ddm, practitioner_fair_value, practitioner_methods,
+         total_payout_ddm, lbo, practitioner_fair_value, practitioner_methods,
          academic_fair_value, academic_methods, all_fair_value, all_methods) = row[23:]
     else:
         ev_ebitda_peer = owner_earnings = easton_mpeg = intangible_ri = None
-        total_payout_ddm = practitioner_fair_value = practitioner_methods = None
+        total_payout_ddm = lbo = None
+        practitioner_fair_value = practitioner_methods = None
         academic_fair_value = academic_methods = all_fair_value = all_methods = None
         valuation_iqr = valuation_mad = valuation_min = valuation_max = None
         valuation_dispersion_pct = None
@@ -1076,6 +1104,7 @@ def valuation_text(q, arg):
         "graham_growth": graham_growth, "ev_ebitda_peer": ev_ebitda_peer,
         "owner_earnings": owner_earnings, "easton_mpeg": easton_mpeg,
         "intangible_ri": intangible_ri, "total_payout_ddm": total_payout_ddm,
+        "lbo": lbo,
     }
     above_close = {col for col, v in vals.items()
                    if v is not None and close and v > close}
@@ -1107,6 +1136,10 @@ def valuation_text(q, arg):
             f"<i>Range {num(valuation_min)}–{num(valuation_max)} · "
             f"dispersion {valuation_dispersion_pct:.0%}</i>")
 
+    # Cross-method reconciliation: flag any method deviating >30% from the
+    # cross-method median (computed on-the-fly from the 15 method values).
+    rec = _reconcile_flags(vals)
+
     # Method listings grouped by lens — label/value blocks for phone readability
     for lens_name in ("Practitioner", "Research-Backed"):
         out.append("")
@@ -1116,11 +1149,65 @@ def valuation_text(q, arg):
                 continue
             v = vals.get(col)
             mark = " ↑above close" if col in above_close else ""
-            out.append(f"{label:<18} {num(v)}{mark}")
+            r = rec.get(col, {})
+            flag = f" ⚠️ {r['deviation_pct']:+.0%}" if r.get("outlier") else ""
+            out.append(f"{label:<18} {num(v)}{mark}{flag}")
 
-    out += ["<i>All 15 methods from v_latest_valuations; fair_value is the "
+    out += ["", "<i>⚠️ = deviates >30% from cross-method median</i>",
+            "<i>All 15 methods from v_latest_valuations; fair_value is the "
             "median of the methods that produced a number. "
             "Descriptive only — not advice.</i>"]
+    return "\n".join(line for i, line in enumerate(out) if line or i == 2)
+
+
+def peer_screen_text(q, symbol):
+    """/comps <symbol> — peer comps: sector/size-matched comparables.
+
+    Uses the FinRobot peer-screen operator (valuation.peer_screen) to select
+    peers in the same sector with market cap within 0.5x–2.0x of the target,
+    then shows target vs peer-median for EV/EBITDA, P/E, P/B, EV/Revenue,
+    P/FCF. Descriptive only — not a score input, not advice.
+    """
+    from valuation import peer_screen  # lazy: valuation pulls in mdjob, which
+                                        # the telegram image does not ship
+    result = peer_screen(symbol, q)
+    if not result:
+        return (f"No peer universe for <b>{esc(symbol)}</b> — no sector or "
+                f"market cap on file, or no same-sector peers within 0.5x–2.0x "
+                f"market cap.")
+    t = result["target"]
+    out = [f"<b>Peer comps — {esc(t['symbol'])}</b>",
+           f"{t['symbol']} · {esc(t.get('sector') or 'n/a')} · "
+           f"market cap {big(t.get('market_cap'))} · "
+           f"{result['peer_count']} peer(s)"]
+    metrics = ["ev_ebitda", "pe", "pb", "ev_revenue", "p_fcf"]
+    labels = {"ev_ebitda": "EV/EBITDA", "pe": "P/E", "pb": "P/B",
+              "ev_revenue": "EV/Revenue", "p_fcf": "P/FCF"}
+    rows = []
+    for m in metrics:
+        tv = t.get(m)
+        med = result["peer_median"].get(m)
+        pct = result["target_vs_peer_pct"].get(m)
+        rows.append((labels[m],
+                     num(tv) if tv is not None else "–",
+                     num(med) if med is not None else "–",
+                     f"{pct:+.0f}%" if pct is not None else "–"))
+    out.append("")
+    out.append("<b>Target vs peer median</b>")
+    out.append(table(["Metric", "Target", "Peer Median", "vs Median"], rows, "llrr"))
+    out.append("")
+    out.append(f"<b>Peers ({result['peer_count']})</b>")
+    peer_rows = [(p["symbol"],
+                  big(p.get("market_cap")) if p.get("market_cap") else "–",
+                  num(p.get("pe")) if p.get("pe") is not None else "–",
+                  num(p.get("pb")) if p.get("pb") is not None else "–",
+                  num(p.get("ev_ebitda")) if p.get("ev_ebitda") is not None else "–")
+                 for p in result["peers"]]
+    out.append(table(["Symbol", "Mkt Cap", "P/E", "P/B", "EV/EBITDA"],
+                     peer_rows, "lrrrr"))
+    out += ["", "<i>Peers: same sector, market cap within 0.5x–2.0x of target. "
+                "Normalized from latest stock_fundamentals. Descriptive only "
+                "— not advice.</i>"]
     return "\n".join(line for i, line in enumerate(out) if line or i == 2)
 
 
@@ -1463,6 +1550,29 @@ def symbol_narrative(q, symbol):
         return None
     text = re.sub(r"^\[[^\]]+\]\s*", "", rows[0][1]).strip()
     return text or None
+
+
+def bull_bear_text(q, symbol):
+    """Bull/bear debate for /stock <symbol> debate — opt-in AI skill (BOT_AI_COMMENTARY=1).
+
+    Resolves the symbol, gathers facts via ask.stock_facts, and returns a fact-checked
+    Bull/Bear narrative (HTML) to append to the /stock card. Returns "" when AI is off,
+    the symbol does not resolve, or the prose fails factcheck — in which case /stock
+    shows its normal facts-only output. Counted against the NVIDIA free-tier RPM.
+    """
+    if os.environ.get("BOT_AI_COMMENTARY") != "1":
+        return ""
+    import ask  # lazy: ask.py imports stocks at module level
+    row, problem, note = pick_one_ex(q, symbol)
+    if problem or not row:
+        return problem or ""
+    facts = ask.stock_facts(q, row)
+    if not facts:
+        return ""
+    debate = ask.debate_answer(facts)
+    if not debate:
+        return ""
+    return ("\n\n<b>Debate (fact-checked AI, not advice):</b>" + debate)
 
 
 def news_rows(q, symbol, days=14, limit=5):

@@ -7,7 +7,7 @@ per-IP limits. Use after image recovery, cluster outage, or extended data stalen
 
 - `KUBECONFIG=~/.kube/pi-cluster.yaml` exported
 - Images present on pi1/pi3 (or orin2 uncordoned with images) — see `image-recovery` skill
-- pi2 cordoned (fragile control plane — do not run imports/jobs there)
+- pi2 uncordoned plain worker (1 GB, ex-control-plane moved to minipc/N100 on 2026-11-16) — light jobs only
 
 ## Backfill order (rate-limit risk → gap)
 

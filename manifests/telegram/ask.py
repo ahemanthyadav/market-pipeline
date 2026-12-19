@@ -308,6 +308,13 @@ SYSTEM = ("You answer a stock-bot question using ONLY the facts JSON given. Copy
           "contain. If the facts cannot answer the question, say exactly what they do show instead of "
           "guessing. 2-4 short sentences. Reply as JSON: {\"answer\": \"...\"}.")
 
+DEBATE_SYSTEM = ("You are a market analyst writing a bull/bear debate for a single stock. Use ONLY the "
+                 "facts JSON given. Copy numbers exactly as given or rounded to at most 2 decimals; never "
+                 "compute new numbers (no differences, no averages); never add facts the JSON does not "
+                 "contain. Write exactly two sections: a BULL case (~150 words) and a BEAR case (~150 "
+                 "words). Each must cite specific numbers from the facts. This is descriptive analysis, "
+                 "not a recommendation. Reply as JSON: {\"bull\": \"...\", \"bear\": \"...\"}.")
+
 
 def answer(q, question, asker=None):
     """-> reply text. Never raises: gateway down or two failed checks → show the facts."""
@@ -329,7 +336,12 @@ def answer(q, question, asker=None):
             return _facts_table(facts, subject)
         bad = factcheck.bad_numbers(text, facts) + (factcheck.wrong_directions(text, facts) if directions else [])
         if text and len(text) <= 900 and not bad:
-            return f"<b>{subject}</b> — {stocks.esc(text)}"
+            # P0 audit operators: narrative grounding + directional consistency vs fact deltas
+            grounding_ok, grounding_violations = factcheck.check_narrative_grounding(text, facts)
+            dir_violations = factcheck.check_directional_consistency(text, facts)
+            if grounding_ok and not dir_violations:
+                return f"<b>{subject}</b> — {stocks.esc(text)}"
+            bad = grounding_violations + dir_violations
         msgs += [{"role": "assistant", "content": json.dumps({"answer": text})},
                  {"role": "user", "content": f"These numbers/directions are not supported by the facts: "
                                              f"{', '.join(bad) or 'too long/empty'}. Rewrite using only the facts JSON."}]
@@ -397,3 +409,52 @@ def summarize_card(card_html, command="", question="", asker=None):
                                         "Rewrite using ONLY exact numbers from the card text."},
         ]
     return ""
+
+
+def debate_answer(facts: dict, asker=None) -> str:
+    """Fact-checked bull/bear debate for /stock <symbol> debate (opt-in AI skill).
+
+    `facts` is the stock_facts dict for the symbol. Returns HTML with Bull/Bear cases,
+    or None when AI is off/unavailable or the prose fails factcheck (number + narrative
+    + directional checks). Counted against the NVIDIA free-tier RPM like any gateway call.
+    """
+    if os.environ.get("BOT_AI_COMMENTARY") != "1":
+        return None
+    msgs = [{"role": "system", "content": DEBATE_SYSTEM},
+            {"role": "user", "content": f"Facts JSON:\n"
+                                        + json.dumps(facts, separators=(",", ":"))}]
+    if asker is None:
+        asker = _ask
+    for _attempt in (1, 2):
+        try:
+            text = asker(msgs)
+        except Exception:  # noqa: BLE001 — degrade: no debate
+            return None
+        # The model should reply with JSON {"bull": "...", "bear": "..."}.
+        try:
+            parsed = json.loads(text)
+            bull = str(parsed.get("bull", "") or "").strip()
+            bear = str(parsed.get("bear", "") or "").strip()
+        except (ValueError, AttributeError):
+            # Tolerate a model that ignored the JSON instruction: treat whole text as bull.
+            bull, bear = text.strip(), ""
+        combined = f"BULL CASE: {bull}\n\nBEAR CASE: {bear}"
+        bad = (factcheck.bad_numbers(combined, facts)
+               + factcheck.wrong_directions(combined, facts))
+        grounding_ok, grounding_violations = factcheck.check_narrative_grounding(combined, facts)
+        dir_violations = factcheck.check_directional_consistency(combined, facts)
+        bad = bad + grounding_violations + dir_violations
+        if combined and len(combined) <= 900 and not bad:
+            out = []
+            if bull:
+                out.append(f"<b>Bull case:</b> {stocks.esc(bull)}")
+            if bear:
+                out.append(f"<b>Bear case:</b> {stocks.esc(bear)}")
+            return "\n\n".join(out)
+        msgs += [
+            {"role": "assistant", "content": json.dumps({"answer": text})},
+            {"role": "user", "content": f"These numbers/directions are not supported by the facts: "
+                                        f"{', '.join(bad) or 'too long/empty'}. "
+                                        f"Rewrite using only the facts JSON."},
+        ]
+    return None

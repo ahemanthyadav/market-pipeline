@@ -34,7 +34,7 @@ There is no build step on the workstation. Images are built **on the TX2 node** 
 
 ## Architecture (the big picture)
 
-**Data flow:** 36 CronJobs → TimescaleDB (`timescaledb-0` StatefulSet on the TX2 SSD, Retain PV) → Grafana, the Telegram bot/digest, and marketview (a sibling repo). Everything runs in the `market-data` namespace. The k3s cluster has 6 nodes: pi1, pi2 (cordoned, fragile control plane), pi3, tx2, orin1, orin2. pi0 is DNS only and not a node. Who runs what, and the decided-but-not-applied target layout: `docs/node-roles.md` (§1 live, §1b target).
+**Data flow:** 36 CronJobs → TimescaleDB (`timescaledb-0` StatefulSet on the TX2 SSD, Retain PV) → Grafana, the Telegram bot/digest, and marketview (a sibling repo). Everything runs in the `market-data` namespace. The k3s cluster has 5 nodes: pi1, pi2 (uncordoned plain worker, ex-control-plane), pi3, tx2. pi0 is DNS only and not a node. Orins run voice-services standalone (no k3s). Who runs what, and the decided-but-not-applied target layout: `docs/node-roles.md` (§1 live, §1b target).
 
 **Images: a few shared images, not one per feed.** Code lives where it belongs (`manifests/ingestion/<feed>/`, `manifests/stock-screener/scripts/`, `manifests/ml/`, `manifests/_common/`, `ops-tools/ml*.py`). It is packaged into shared images defined under `manifests/images/{data,light,ml}/`, plus `manifests/telegram/` (`local/telegram-digest`, which serves the bot Deployment and the digest/alerts CronJobs).
 - Each CronJob selects its script with `command: ["python", "<script>.py"]`.

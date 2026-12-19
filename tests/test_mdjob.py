@@ -224,5 +224,34 @@ class RunMain(unittest.TestCase):
         self.assertEqual(self.calls[0][0], "stock-prices-backfill")
 
 
+class ProviderHealth(unittest.TestCase):
+    """record_provider_health: inserts into provider_health, fire-and-forget."""
+
+    def test_records_insert_with_params(self):
+        conn = FakeConn()
+        orig = mdjob.connect
+        mdjob.connect = lambda: conn
+        try:
+            mdjob.record_provider_health("yfinance", "ok", latency_ms=2100,
+                                         error_text=None, rows_written=32)
+        finally:
+            mdjob.connect = orig
+        inserts = [(s, p) for s, p in conn.statements if s.startswith("INSERT")]
+        self.assertEqual(len(inserts), 1)
+        sql, params = inserts[0]
+        self.assertIn("INTO provider_health", sql)
+        self.assertEqual(params, ["yfinance", "ok", 2100, None, 32])
+
+    def test_bookkeeping_failure_never_raises(self):
+        mdjob.connect = lambda: (_ for _ in ()).throw(OSError("db down"))
+        try:
+            # must not raise, even though connect() fails
+            mdjob.record_provider_health("yfinance", "fail", latency_ms=None,
+                                         error_text="boom", rows_written=0)
+        finally:
+            mdjob.connect = lambda: (_ for _ in ()).throw(
+                AssertionError("unexpected real connect"))
+
+
 if __name__ == "__main__":
     unittest.main()

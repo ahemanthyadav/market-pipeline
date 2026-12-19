@@ -1460,7 +1460,7 @@ class ValuationCommandTest(unittest.TestCase):
                                           108.0, 8.0, 15, 0.095, 0.06,
                                           5.0, 2.0, 95.0, 120.0, 0.05,   # dispersion: iqr, mad, min, max, pct
                                           7, 99.0, 103.0, 107.0,
-                                          101.0, 104.0, 106.0, 8,
+                                          101.0, 104.0, 99.0, 106.0, 8,
                                           110.0, 7, 108.0, 15)])])
 
     def test_shows_header_close_and_fair_value(self):

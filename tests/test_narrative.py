@@ -12,6 +12,7 @@ sys.modules.setdefault("psycopg", types.ModuleType("psycopg"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "manifests" / "llm"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "manifests" / "telegram"))   # factcheck.py
 import narrative as n  # noqa: E402
+import factcheck  # noqa: E402
 
 FACTS = {"indices": [{"name": "Nifty 50", "close": 22363.35, "change_pct": -1.21},
                      {"name": "India VIX", "close": 18.4, "change_pct": 6.5}],
@@ -127,6 +128,48 @@ class Bakeoff(unittest.TestCase):
                {"first_ok": False, "final_ok": False, "latency": None, "error": "unavailable"}]
         self.assertEqual(self.b.score(res), {"runs": 3, "first_try_pass": 0.33, "final_pass": 0.67,
                                              "errors": 1, "median_latency_s": 3.0})
+
+
+class NarrativeGroundingTest(unittest.TestCase):
+    """P0 audit operators: narrative grounding + directional consistency."""
+
+    def test_correct_numbers_pass_grounding(self):
+        facts = {"revenue": 5000, "eps": 45.0, "pe": 18.5}
+        ok, viol = factcheck.check_narrative_grounding("Revenue was 5,000 and EPS 45.0.", facts)
+        self.assertTrue(ok)
+        self.assertEqual(viol, [])
+
+    def test_rounded_truncated_number_passes_grounding(self):
+        facts = {"revenue": 5000.1234}
+        ok, viol = factcheck.check_narrative_grounding("Revenue was 5,000.1.", facts)
+        self.assertTrue(ok)
+        self.assertEqual(viol, [])
+
+    def test_hallucinated_number_fails_grounding(self):
+        facts = {"revenue": 5000}
+        ok, viol = factcheck.check_narrative_grounding("Revenue was 9,999 crore.", facts)
+        self.assertFalse(ok)
+        self.assertTrue(any("9,999" in v for v in viol), viol)
+
+    def test_recomputed_number_fails_grounding(self):
+        facts = {"fii": -5012, "dii": 3890}
+        ok, viol = factcheck.check_narrative_grounding("Net flows were -1,122 crore.", facts)
+        self.assertFalse(ok)
+        self.assertTrue(any("-1,122" in v for v in viol), viol)
+
+    def test_right_direction_passes_directional(self):
+        facts = {"revenue_yoy": 12.5, "eps_qoq": -3.2}
+        self.assertEqual(factcheck.check_directional_consistency("Revenue grew 12.5%.", facts), [])
+        self.assertEqual(factcheck.check_directional_consistency("EPS declined 3.2%.", facts), [])
+
+    def test_wrong_direction_fails_directional(self):
+        facts = {"revenue_yoy": 12.5}
+        viol = factcheck.check_directional_consistency("Revenue declined 12.5%.", facts)
+        self.assertEqual(viol, ["declined 12.5 (fact delta has opposite sign)"])
+
+    def test_no_delta_facts_means_no_directional_violations(self):
+        facts = {"revenue": 5000, "eps": 45.0}   # levels only, no deltas
+        self.assertEqual(factcheck.check_directional_consistency("Revenue grew 10%.", facts), [])
 
 
 if __name__ == "__main__":
