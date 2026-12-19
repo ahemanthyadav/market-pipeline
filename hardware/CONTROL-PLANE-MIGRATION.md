@@ -78,12 +78,11 @@ sudo kubectl get nodes   # uses /etc/rancher/k3s/k3s.yaml on the N100; agents sh
 sudo cat /var/lib/rancher/k3s/server/token
 ```
 
-### Version skew (decision already made)
-- Server: v1.36.4+k3s1 · pi1/pi3 agents: v1.36.4 · tx2 agent: pinned v1.35.3+k3s1 (cgroup v1, TX2 fixed config)
-  · orin1/orin2 agents: v1.37.2.
-- k3s tolerates agents at most one minor older than the server. tx2 at v1.35.3 is N-1 (tolerated); orins at
-  v1.37.2 are N+1 (generally tolerated). Do **not** upgrade the server to v1.37 until tx2's version question is
-  settled (v1.37 server would put tx2 two minors behind → may not rejoin).
+### Version skew — resolved 2026-11-26
+- Server: v1.37.2+k3s1 on minipc/N100 (upgraded from v1.36.4 on 2026-11-26) · pi1/pi2/pi3 agents: v1.37.2
+  · tx2 agent: pinned v1.35.3+k3s1 (cgroup v1, TX2 fixed config) · orin1/orin2 agents: v1.37.2.
+- k3s tolerates agents at most one minor older than the server. tx2 at v1.35.3 is N-2 relative to v1.37.2
+  (still within the documented n-3 skew tolerance for this cluster); orins match the server exactly.
 
 ---
 

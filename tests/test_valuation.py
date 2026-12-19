@@ -289,5 +289,284 @@ class ExtendedMethodsTest(unittest.TestCase):
         self.assertIsNotNone(srow[17])                        # Academic SQM multibagger score
 
 
+class ReconciliationTest(unittest.TestCase):
+    """Cross-method reconciliation: median + outlier flagging (>30% deviation)."""
+
+    def test_flags_method_50_percent_above_median(self):
+        # median of [100,100,100,150,100] = 100; epv = 150 is +50% → outlier
+        vals = {"graham": 100.0, "dcf": 100.0, "ddm": 100.0,
+                "epv": 150.0, "peg_lynch": 100.0}
+        out = va.reconcile_methods(vals)
+        self.assertTrue(out["epv"]["outlier"])
+        self.assertAlmostEqual(out["epv"]["deviation_pct"], 0.50, places=4)
+        for k, v in out.items():
+            if k != "epv":
+                self.assertFalse(v["outlier"], f"{k} should not be an outlier")
+
+    def test_flags_method_40_percent_below_median(self):
+        # median = 100; graham = 60 is -40% → outlier (>30% either direction)
+        vals = {"graham": 60.0, "dcf": 100.0, "ddm": 100.0,
+                "epv": 100.0, "peg_lynch": 100.0}
+        out = va.reconcile_methods(vals)
+        self.assertTrue(out["graham"]["outlier"])
+        self.assertAlmostEqual(out["graham"]["deviation_pct"], 0.40, places=4)
+
+    def test_below_threshold_not_flagged(self):
+        # max deviation is 10% (< 30%) → nothing flagged
+        vals = {"graham": 90.0, "dcf": 100.0, "ddm": 110.0,
+                "epv": 100.0, "peg_lynch": 95.0}
+        out = va.reconcile_methods(vals)
+        self.assertFalse(any(v["outlier"] for v in out.values()))
+
+    def test_none_values_not_flagged(self):
+        vals = {"graham": None, "dcf": 100.0, "ddm": 100.0,
+                "epv": 100.0, "peg_lynch": 100.0}
+        out = va.reconcile_methods(vals)
+        self.assertIsNone(out["graham"]["value"])
+        self.assertFalse(out["graham"]["outlier"])
+        self.assertEqual(out["graham"]["deviation_pct"], 0.0)
+
+    def test_fewer_than_three_values_no_flags(self):
+        # With < 3 methods nothing is flagged even if they disagree wildly.
+        vals = {"graham": 100.0, "dcf": 500.0}
+        out = va.reconcile_methods(vals)
+        self.assertFalse(any(v["outlier"] for v in out.values()))
+
+    def test_custom_threshold(self):
+        vals = {"graham": 100.0, "dcf": 100.0, "ddm": 100.0,
+                "epv": 125.0, "peg_lynch": 100.0}
+        # deviation = 25%: flagged at 20% threshold, not at 30%
+        self.assertTrue(va.reconcile_methods(vals, threshold=0.20)["epv"]["outlier"])
+        self.assertFalse(va.reconcile_methods(vals, threshold=0.30)["epv"]["outlier"])
+
+
+class LBOTest(unittest.TestCase):
+    """Leveraged Buyout valuation: known inputs → expected per-share value."""
+
+    def test_basic_lbo_per_share(self):
+        # ebitda=100, fcf=20, net_debt=400, shares_out=100
+        # Entry EV = 800, Entry Debt = 480, Cum FCF = 100
+        # Exit EV = 800, Exit Net Debt = 380, Equity = 420
+        # PV = 420 / 1.2^5 = 168.787..., Per share = 1.6879
+        financials = {"ebitda": 100.0, "fcf": 20.0, "net_debt": 400.0, "shares_out": 100.0}
+        result = va.lbo_valuation(financials)
+        expected = 420.0 / ((1.20 ** 5) * 100.0)
+        self.assertAlmostEqual(result, expected, places=6)
+
+    def test_lbo_uses_custom_assumptions(self):
+        financials = {"ebitda": 100.0, "fcf": 20.0, "net_debt": 400.0, "shares_out": 100.0}
+        assumptions = {"entry_multiple": 6.0, "exit_multiple": 6.0,
+                       "debt_pct": 0.50, "hold_years": 3, "hurdle_rate": 0.10}
+        # Entry EV = 600, Entry Debt = 300, Cum FCF = 60
+        # Exit EV = 600, Exit Net Debt = 240, Equity = 360
+        # PV = 360 / 1.1^3 = 270.522..., Per share = 2.7052
+        result = va.lbo_valuation(financials, assumptions)
+        expected = 360.0 / ((1.10 ** 3) * 100.0)
+        self.assertAlmostEqual(result, expected, places=6)
+
+    def test_none_when_missing_ebitda(self):
+        self.assertIsNone(va.lbo_valuation({"fcf": 20.0, "net_debt": 400.0, "shares_out": 100.0}))
+
+    def test_none_when_missing_fcf(self):
+        self.assertIsNone(va.lbo_valuation({"ebitda": 100.0, "net_debt": 400.0, "shares_out": 100.0}))
+
+    def test_none_when_missing_net_debt(self):
+        self.assertIsNone(va.lbo_valuation({"ebitda": 100.0, "fcf": 20.0, "shares_out": 100.0}))
+
+    def test_none_when_missing_shares_out(self):
+        self.assertIsNone(va.lbo_valuation({"ebitda": 100.0, "fcf": 20.0, "net_debt": 400.0}))
+
+    def test_none_when_invalid_inputs(self):
+        self.assertIsNone(va.lbo_valuation({"ebitda": 0.0, "fcf": 20.0, "net_debt": 400.0, "shares_out": 100.0}))
+        self.assertIsNone(va.lbo_valuation({"ebitda": 100.0, "fcf": -5.0, "net_debt": 400.0, "shares_out": 100.0}))
+        self.assertIsNone(va.lbo_valuation({"ebitda": 100.0, "fcf": 20.0, "net_debt": 400.0, "shares_out": 0.0}))
+
+    def test_none_when_equity_value_nonpositive(self):
+        # fcf <= 0 → None
+        self.assertIsNone(va.lbo_valuation({"ebitda": 10.0, "fcf": 0.0,
+                                            "net_debt": 100.0, "shares_out": 100.0}))
+        # Entry debt (100) > exit EV (80) and small FCF paydown → negative equity → None
+        self.assertIsNone(va.lbo_valuation(
+            {"ebitda": 10.0, "fcf": 1.0, "net_debt": 100.0, "shares_out": 100.0},
+            assumptions={"entry_multiple": 10.0, "exit_multiple": 8.0,
+                         "debt_pct": 1.0, "hold_years": 5}))
+
+
+class MonteCarloTest(unittest.TestCase):
+    """monte_carlo_valuation: reproducible percentile distribution wrapper."""
+
+    def base_x(self, **params):
+        return params.get("x")
+
+    def test_reproducible_with_seed(self):
+        dists = {"x": ("normal", (100.0, 10.0))}
+        r1 = va.monte_carlo_valuation(self.base_x, dists, n_sims=2000, seed=7)
+        r2 = va.monte_carlo_valuation(self.base_x, dists, n_sims=2000, seed=7)
+        self.assertEqual(r1, r2)
+        self.assertEqual(len(r1["samples"]), 100)  # capped at 100
+
+    def test_p50_close_to_mean_for_normal(self):
+        dists = {"x": ("normal", (100.0, 5.0))}
+        r = va.monte_carlo_valuation(self.base_x, dists, n_sims=5000, seed=3)
+        self.assertAlmostEqual(r["p50"], 100.0, delta=2.0)
+        self.assertAlmostEqual(r["mean"], 100.0, delta=2.0)
+        self.assertGreater(r["std"], 0)
+        self.assertLess(r["p10"], r["p50"])
+        self.assertLess(r["p50"], r["p90"])
+
+    def test_lognormal_all_positive(self):
+        dists = {"x": ("lognormal", (4.0, 0.5))}
+        r = va.monte_carlo_valuation(self.base_x, dists, n_sims=1000, seed=1)
+        self.assertTrue(all(s > 0 for s in r["samples"]))
+        self.assertGreater(r["p10"], 0)
+
+    def test_uniform_within_bounds(self):
+        dists = {"x": ("uniform", (10.0, 20.0))}
+        r = va.monte_carlo_valuation(self.base_x, dists, n_sims=1000, seed=2)
+        self.assertTrue(all(10.0 <= s <= 20.0 for s in r["samples"]))
+        self.assertAlmostEqual(r["mean"], 15.0, delta=0.5)
+
+    def test_triangular_within_bounds(self):
+        dists = {"x": ("triangular", (0.0, 100.0, 50.0))}
+        r = va.monte_carlo_valuation(self.base_x, dists, n_sims=1000, seed=2)
+        self.assertTrue(all(0.0 <= s <= 100.0 for s in r["samples"]))
+
+    def test_unknown_dist_raises(self):
+        dists = {"x": ("beta", (1.0, 1.0))}
+        with self.assertRaises(ValueError):
+            va.monte_carlo_valuation(self.base_x, dists, n_sims=10, seed=1)
+
+    def test_none_when_all_none(self):
+        def always_none(**params):
+            return None
+        dists = {"x": ("normal", (100.0, 10.0))}
+        self.assertIsNone(va.monte_carlo_valuation(always_none, dists, n_sims=50, seed=1))
+
+
+class PeerScreenTest(unittest.TestCase):
+    """peer_screen: sector/size peer selection + median vs target."""
+
+    def _make_query(self, sector="Technology", target_mcap=1000.0,
+                    peers=None, metrics_map=None):
+        """Mock query_fn. peers: list of (symbol, mcap). metrics_map: {symbol: {metric: val}}."""
+        peers = peers or []
+        metrics_map = metrics_map or {}
+
+        def query_fn(sql, args=()):
+            sql_l = sql.lower()
+            if "universe_constituents" in sql_l:
+                if "metric='market_cap'" not in sql_l:
+                    # sector lookup (symbol=%s) OR peer candidates
+                    if args and args[0] == "TGT" and "symbol<>" not in sql_l:
+                        return [(sector,)] if sector else []
+                    return [(p[0],) for p in peers]
+                return []
+            if "stock_fundamentals" in sql_l:
+                if "metric in (" in sql_l:
+                    # latest metrics per symbol (target + peers)
+                    out = []
+                    for sym in ["TGT"] + [p[0] for p in peers]:
+                        for metric, val in metrics_map.get(sym, {}).items():
+                            out.append((sym, metric, val))
+                    return out
+                if "market_cap" in sql_l:
+                    if "distinct on (symbol)" in sql_l:
+                        # peer caps
+                        return [(p[0], p[1]) for p in peers
+                                if 0.5 * target_mcap <= p[1] <= 2.0 * target_mcap]
+                    # target mcap (latest, LIMIT 1)
+                    return [(target_mcap,)] if target_mcap is not None else []
+                return []
+            return []
+        return query_fn
+
+    def test_peer_selection_within_mcap_range(self):
+        peers = [("A", 900.0), ("B", 1100.0), ("C", 300.0), ("D", 2500.0)]
+        qfn = self._make_query(peers=peers, target_mcap=1000.0,
+                               metrics_map={"TGT": {"pe": 20.0},
+                                            "A": {"pe": 18.0},
+                                            "B": {"pe": 22.0}})
+        res = va.peer_screen("TGT", qfn)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["peer_count"], 2)  # C (300<500) and D (2500>2000) excluded
+        self.assertEqual({p["symbol"] for p in res["peers"]}, {"A", "B"})
+
+    def test_peer_median_and_vs_peer_pct(self):
+        peers = [("A", 900.0), ("B", 1100.0), ("C", 1000.0)]
+        qfn = self._make_query(peers=peers, target_mcap=1000.0,
+                               metrics_map={"TGT": {"pe": 30.0},
+                                            "A": {"pe": 20.0},
+                                            "B": {"pe": 20.0},
+                                            "C": {"pe": 40.0}})
+        res = va.peer_screen("TGT", qfn)
+        self.assertIsNotNone(res)
+        # median of [20, 20, 40] = 20; target 30 → +50%
+        self.assertAlmostEqual(res["peer_median"]["pe"], 20.0)
+        self.assertAlmostEqual(res["target_vs_peer_pct"]["pe"], 50.0, places=4)
+        self.assertEqual(res["target"]["sector"], "Technology")
+        self.assertEqual(res["target"]["market_cap"], 1000.0)
+
+    def test_none_when_no_sector(self):
+        qfn = self._make_query(sector=None, target_mcap=1000.0)
+        self.assertIsNone(va.peer_screen("TGT", qfn))
+
+    def test_none_when_no_market_cap(self):
+        qfn = self._make_query(sector="Technology", target_mcap=None)
+        self.assertIsNone(va.peer_screen("TGT", qfn))
+
+    def test_none_when_no_peers_in_range(self):
+        peers = [("A", 300.0), ("B", 2500.0)]  # both outside 0.5x–2.0x of 1000
+        qfn = self._make_query(peers=peers, target_mcap=1000.0)
+        self.assertIsNone(va.peer_screen("TGT", qfn))
+
+    def test_peers_capped_and_sorted_by_proximity(self):
+        peers = [("A", 501.0), ("B", 999.0), ("C", 1001.0), ("D", 1999.0)]
+        qfn = self._make_query(peers=peers, target_mcap=1000.0,
+                               metrics_map={s: {"pe": 20.0}
+                                            for s in ["TGT", "A", "B", "C", "D"]})
+        res = va.peer_screen("TGT", qfn, max_peers=2)
+        self.assertEqual(res["peer_count"], 2)
+
+
+class ResidualIncomeTest(unittest.TestCase):
+    """Damodaran-style residual income valuation: known inputs → expected output."""
+
+    def test_ri_per_share_with_fade_and_terminal(self):
+        # bv=50, roe=20%, ke=10%, fade linearly to industry median 15% over 5y,
+        # terminal_growth=3%, persistence=40%.
+        # Hand-rolled: PV of RI ≈ 13.6276, terminal ≈ 8.8703, value ≈ 72.4979
+        financials = {"book_value_per_share": 50.0, "roe": 0.20,
+                      "cost_of_equity": 0.10}
+        assumptions = {"industry_median_roe": 0.15}
+        result = va.residual_income_valuation(financials, assumptions)
+        expected = 72.4979
+        self.assertAlmostEqual(result, expected, places=3)
+
+    def test_ri_fades_to_ke_when_no_industry_median(self):
+        # fade_target defaults to ke → RI fades to 0 → terminal = 0,
+        # PV of RI over flat roe=ke is 0 → value = book value = 50
+        financials = {"book_value_per_share": 50.0, "roe": 0.20, "cost_of_equity": 0.10}
+        result = va.residual_income_valuation(financials)
+        # roe fades 0.20 -> 0.10 over 5y, so RI > 0 during forecast, value > bv
+        self.assertGreater(result, 50.0)
+
+    def test_none_when_missing_book_value(self):
+        self.assertIsNone(va.residual_income_valuation({"roe": 0.20, "cost_of_equity": 0.10}))
+
+    def test_none_when_missing_roe(self):
+        self.assertIsNone(va.residual_income_valuation({"book_value_per_share": 50.0,
+                                                        "cost_of_equity": 0.10}))
+
+    def test_none_when_missing_ke(self):
+        self.assertIsNone(va.residual_income_valuation({"book_value_per_share": 50.0,
+                                                        "roe": 0.20}))
+
+    def test_none_when_invalid_inputs(self):
+        self.assertIsNone(va.residual_income_valuation({"book_value_per_share": 0.0,
+                                                        "roe": 0.20, "cost_of_equity": 0.10}))
+        self.assertIsNone(va.residual_income_valuation({"book_value_per_share": 50.0,
+                                                        "roe": 0.20, "cost_of_equity": 0.0}))
+
+
 if __name__ == "__main__":
     unittest.main()

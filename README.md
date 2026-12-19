@@ -1,6 +1,6 @@
 # Market Data Pipeline
 
-A daily market-data platform for Indian + global markets running on a 6-node k3s homelab cluster (4× Pi 3/3B+ workers, 1× Jetson TX2 database node, 1× N100 control plane).
+A daily market-data platform for Indian + global markets running on a 5-node k3s homelab cluster (4× Pi 3/3B+ workers, 1× Jetson TX2 database node, 1× N100 control plane). Orins run voice-services standalone (no k3s).
 
 ## Architecture
 

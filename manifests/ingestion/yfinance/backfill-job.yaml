@@ -22,7 +22,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: backfill
-          image: local/marketdata-data:v15
+          image: local/marketdata-data:v16
           imagePullPolicy: Never
           command: ["python", "yfinance-fetcher.py"]
           env:

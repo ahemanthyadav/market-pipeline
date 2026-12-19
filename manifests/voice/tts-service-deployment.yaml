@@ -17,16 +17,15 @@ spec:
     spec:
       restartPolicy: Always
       nodeName: orin1
-      nodeSelector:
-        hardware: orin-cpu
       tolerations:
         - key: gpu
           operator: Equal
           value: orin
           effect: NoSchedule
+      runtimeClassName: nvidia
       containers:
         - name: tts
-          image: local/tts-service:v2
+          image: local/tts-service:v3
           imagePullPolicy: Never
           ports:
             - containerPort: 8001

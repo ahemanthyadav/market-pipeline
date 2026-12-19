@@ -10,7 +10,7 @@ Two independent backups run on different schedules to different destinations:
 
 | Backup | What it protects | Source | Schedule | Destination | Retention |
 |---|---|---|---|---|---|
-| **k3s control-plane** (`pull-k3s-backup.sh`) | Cluster config: 36 CronJobs, secrets, ConfigMaps, Deployments, node join tokens, TLS certs | k3s-cp (node `minipc`) `state.db` (SQLite via kine; archive ~1.5 MB) | Workstation cron 03:30 local | Workstation `out/backups/k3s/` (primary DR) + pi3 `~/k3s-cp-backups/` (fast-path) | 14 (workstation) / 7 (pi3) |
+| **k3s control-plane** (`pull-k3s-backup.sh`) | Cluster config: 37 CronJobs, secrets, ConfigMaps, Deployments, node join tokens, TLS certs | k3s-cp (node `minipc`) `state.db` (SQLite via kine; archive ~1.5 MB) | Workstation cron 03:30 local | Workstation `out/backups/k3s/` (primary DR) + pi3 `~/k3s-cp-backups/` (fast-path) | 14 (workstation) / 7 (pi3) |
 | **TimescaleDB** (`pg-backup` CronJob) | Market data: all prices, fundamentals, sentiment, scores, etc. | TimescaleDB on tx2 (`sda4` SSD) | 01:30 America/Los_Angeles | pi3 `/var/lib/market-data/backups/` + workstation via `pull-backups.py` | 7 daily |
 
 The control-plane backup is **tiny** (~1.5 MB compressed, keys included) because it holds cluster *configuration*, not market data. The TimescaleDB dump is **~578 MB** (2026-11-26) because it holds all market data.
@@ -159,7 +159,7 @@ because the copy that used to be here went stale at the 2026-11-16 control-plane
 
 | Scenario | What fails | Recovery order |
 |---|---|---|
-| **k3s-cp dies (control plane)** | No API, no scheduling; running pods keep running | 1. Reinstall k3s server (same version, same address and flags) 2. Restore `state.db` + token + tls + cred from the workstation or pi3 copy (ops manual §9, rehearsed 2026-11-26: 2 s to a serving API) 3. Agents reconnect 4. Verify all 36 CronJobs |
+| **k3s-cp dies (control plane)** | No API, no scheduling; running pods keep running | 1. Reinstall k3s server (same version, same address and flags) 2. Restore `state.db` + token + tls + cred from the workstation or pi3 copy (ops manual §9, rehearsed 2026-11-26: 2 s to a serving API) 3. Agents reconnect 4. Verify all 37 CronJobs |
 | **TX2 SSD dies (DB host)** | All pipeline writes fail; market data at risk | 1. Replace SSD 2. Re-deploy timescaledb-0 on tx2 3. Restore TimescaleDB from pi3/workstation pg-dump (§3) 4. Re-run fetchers to backfill |
 | **pi3 dies (Grafana + backups)** | No dashboards, no nightly dump, no k3s fast-path copy | 1. Workstation copy still valid for k3s restore 2. TimescaleDB workstation copy still valid 3. Replace pi3, re-deploy grafana + pg-backup |
 | **Site-wide power loss** | All nodes down together; pi0 watcher silent | 1. Wait for mains 2. Nodes auto-recover (verified 2026-10-18) 3. Verify all CronJobs ran; check `pipeline_heartbeat` freshness |

@@ -623,7 +623,7 @@ class VoiceModuleTest(unittest.TestCase):
 
     def setUp(self):
         self._env = {k: os.environ.get(k) for k in ("STT_URL", "VOICE_API_TOKEN")}
-        os.environ["STT_URL"] = "http://stt.test/"
+        os.environ["STT_URL"] = "http://stt.test/transcribe"
         os.environ.pop("VOICE_API_TOKEN", None)
 
     def tearDown(self):
@@ -652,7 +652,7 @@ class VoiceModuleTest(unittest.TestCase):
         post = http.calls[-1]
         self.assertEqual(post[1], "http://stt.test/transcribe")
         self.assertEqual(post[2]["headers"], {})
-        self.assertEqual(post[2]["files"]["audio"][0], "voice.ogg")
+        self.assertEqual(post[2]["files"]["audio"][0], "voice.wav")
         self.assertEqual(http.calls[1][1], "F/voice/f.oga")
         os.environ["VOICE_API_TOKEN"] = "s3cret"
         bot.voice.transcribe("A", "F", "id1", http)

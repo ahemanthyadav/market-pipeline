@@ -7,7 +7,7 @@
 > IP addresses.
 >
 > **What this guide is not:** a multi-tenant SaaS product spec. This is a
-> single-owner lab deployment: one TimescaleDB instance, 36 CronJobs, a Telegram
+> single-owner lab deployment: one TimescaleDB instance, 37 CronJobs, a Telegram
 > bot, Grafana, and (optionally) a marketview web explorer. "SaaS" here means
 > "run it like a service you operate daily," not "sell access to it."
 
@@ -45,8 +45,8 @@ Conventional commits; push over SSH. `git log --oneline -5` shows the current st
 | pi2 | Worker (was control plane, now uncordoned) | CPU ingestion fallback; previously the control plane — **no workloads pinned** |
 | pi3 | Worker — Grafana + backups | Grafana (pinned), pg-backup (01:30); floating jobs as fallback |
 | tx2 | GPU/tainted + DB host | TimescaleDB (Guaranteed QoS), sentiment-scorer, headline-ner, llm-gateway; image build host |
-| orin1 | Voice-only inference (tainted `gpu=orin`) | `stt-service` + `tts-service` running (2026-11-19) |
-| orin2 | GPU-only (tainted `gpu=orin`) | voice (STT/TTS) + robotics; **no market-data CronJobs** — floating jobs run on pi1/pi2/pi3 |
+| orin1 | Voice-only inference (standalone) | **STT standalone** (whisper.cpp GPU on port 8000) |
+| orin2 | GPU-only (standalone) | **TTS standalone** (Piper GPU on port 8001) |
 
 **Security boundaries:** `postgres` (jobs/schema), `grafana_ro` (SELECT only), `telegram_app` (SELECT + watchlist/bot_users writes). No registry — images built natively on TX2 and tarball-distributed.
 
@@ -78,7 +78,7 @@ cp .hosts.env.example .hosts.env              # fill in node/tailnet aliases
 kubectl get nodes
 # expect: pi0 NotReady (not a k8s node), pi1/pi2/pi3 Ready, minipc/k3s-cp Ready + tainted (control plane), tx2 Ready + tainted,
 #         orin1 Ready + tainted (gpu=orin), orin2 Ready + tainted (gpu=orin)
-kubectl -n market-data get cronjobs           # 36 CronJobs expected; none suspended (verified 2026-11-15)
+kubectl -n market-data get cronjobs           # 37 CronJobs expected; none suspended (verified 2026-11-15)
 ```
 
 If a node isn't Ready, see ops manual §8 before proceeding.
@@ -220,7 +220,7 @@ The previous image is still imported on the node (and archived on TX2): revert t
 - `tts-service` — Piper, `:8001`, `local/tts-service:v2`: `POST /speak` (`{"text": …}`) → OGG/Opus
 
 Both are ClusterIP only (`stt-service.market-data.svc.cluster.local:8000`, `tts-service…:8001`), pinned to orin1
-(`nodeName`, `hardware: orin-cpu`, toleration `gpu=orin`). Verified end to end 2026-11-19: text → speech → text
+(`nodeName`, `hardware: orin-gpu`, toleration `gpu=orin`). Verified end to end 2026-11-19: text → speech → text
 round trip returned the sentence unchanged.
 
 **Operating notes:**

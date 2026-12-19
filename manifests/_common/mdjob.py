@@ -71,6 +71,30 @@ def write_window(conn, table, key_cols, rows, retry=True):
         return write_window(connect(), table, key_cols, rows, retry=False)
 
 
+def record_provider_health(feed, status, latency_ms=None, error_text=None,
+                           rows_written=0):
+    """Record one provider-health observation in provider_health (roadmap P2).
+
+    Each fetcher calls this at end of run so Grafana can surface success rate %
+    and latency trend per provider (yfinance, NSE, FRED, EDGAR, RSS, RBI).
+    Bookkeeping failures never fail the caller — fire-and-forget, like the
+    job_runs bookkeeping in job_run / run_main.
+    """
+    try:
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO provider_health (feed, ts, status, latency_ms, "
+                    "error_text, rows_written) "
+                    "VALUES (%s, now(), %s, %s, %s, %s)",
+                    (feed, status, latency_ms, error_text, rows_written))
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARN {feed} provider_health bookkeeping failed: {exc}", flush=True)
+
+
 class _Run:
     rows = 0
 

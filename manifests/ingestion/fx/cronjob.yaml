@@ -24,7 +24,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fetcher
-              image: local/marketdata-data:v15
+              image: local/marketdata-data:v16
               imagePullPolicy: Never
               command: ["python", "fx-fetcher.py"]
               env:

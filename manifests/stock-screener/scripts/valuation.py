@@ -61,8 +61,6 @@ import statistics
 import sys
 from datetime import datetime, timezone
 
-from mdjob import connect, job_run
-
 # ---- Pinned assumptions (ADR 0026 / ADR 0030 amendments) ----
 # Changing any of these means amending ADR 0026 / 0030.
 ERP = {"US": 4.5, "IN": 5.5}                  # equity risk premium, percent per market
@@ -533,6 +531,21 @@ def value_one(d, hist, medians, styles, weights, rates):
         validity["total_payout_ddm"]["null_reason"] = ("payout<=0 or no buybacks or r<=g_p"
                                                        if not (tot_payout > 0 and buyback_cash > 0 and shares and gp_rate is not None and r > gp_rate) else "")
 
+    # ── Leveraged Buyout valuation ──
+    # EBITDA is not directly ingested; operating_income is used as a proxy.
+    lbo_inputs = {
+        "ebitda": d.get("operating_income"),
+        "fcf": d.get("fcf"),
+        "net_debt": net_debt,
+        "shares_out": d.get("shares_outstanding") or shares,
+    }
+    lbo_val = lbo_valuation(lbo_inputs)
+    lbo_ok = (lbo_inputs["ebitda"] is not None and lbo_inputs["fcf"] is not None
+              and lbo_inputs["net_debt"] is not None and lbo_inputs["shares_out"] is not None)
+    _set("lbo", lbo_val, bool(lbo_ok and lbo_val is not None),
+         "missing EBITDA/operating_income, fcf, net_debt or shares_out"
+         if not lbo_ok else "")
+
     # ── Aggregate core methods ──
     core_vals = [out[k] for k in METHOD_COLS if out.get(k) is not None]
     out["core_methods"] = core_vals
@@ -579,6 +592,372 @@ def value_one(d, hist, medians, styles, weights, rates):
     out["all_fair_value"] = statistics.median(all_vals) if all_vals else None
 
     return out
+
+
+def lbo_valuation(financials: dict, assumptions: dict = None) -> float | None:
+    """
+    Leveraged Buyout fair value per share.
+
+    LBO fair value = (Exit EV - Net Debt at Exit) / (1 + hurdle)^years
+    Exit EV = Exit EBITDA × Exit Multiple
+    Net Debt at Exit = Entry Debt - Cumulative FCF during hold
+
+    Required from financials: ebitda, fcf, net_debt, shares_out
+    Returns None if any required field is missing or invalid.
+
+    Default assumptions:
+        entry_multiple = 8.0x EBITDA
+        exit_multiple  = entry_multiple
+        debt_pct       = 0.60 (60% debt / 40% equity)
+        interest_rate  = 0.08
+        hold_years     = 5
+        hurdle_rate    = 0.20 (20% IRR target)
+        tax_rate       = 0.25
+    """
+    defaults = {
+        "entry_multiple": 8.0,
+        "exit_multiple": None,   # None -> same as entry_multiple
+        "debt_pct": 0.60,
+        "interest_rate": 0.08,
+        "hold_years": 5,
+        "hurdle_rate": 0.20,
+        "tax_rate": 0.25,
+    }
+    if assumptions:
+        defaults.update(assumptions)
+
+    ebitda = financials.get("ebitda")
+    fcf = financials.get("fcf")
+    net_debt = financials.get("net_debt")
+    shares_out = financials.get("shares_out")
+
+    if ebitda is None or fcf is None or net_debt is None or shares_out is None:
+        return None
+    if ebitda <= 0 or fcf <= 0 or shares_out <= 0:
+        return None
+
+    entry_multiple = float(defaults["entry_multiple"])
+    exit_multiple = float(defaults["exit_multiple"] or entry_multiple)
+    debt_pct = float(defaults["debt_pct"])
+    hold_years = int(defaults["hold_years"])
+    hurdle_rate = float(defaults["hurdle_rate"])
+
+    # 1. Entry EV = EBITDA x entry multiple
+    entry_ev = ebitda * entry_multiple
+
+    # 2. Entry Debt = Entry EV x debt %
+    entry_debt = entry_ev * debt_pct
+
+    # 3-4. Cumulative FCF over hold period, applied to debt paydown
+    cumulative_fcf = fcf * hold_years
+
+    # 5. Exit EBITDA (no growth by default)
+    exit_ebitda = ebitda
+
+    # 6. Exit EV = Exit EBITDA x exit multiple
+    exit_ev = exit_ebitda * exit_multiple
+
+    # 7. Exit Net Debt = Entry Debt - Cumulative FCF (floored at zero)
+    exit_net_debt = max(entry_debt - cumulative_fcf, 0.0)
+
+    # 8. Equity Value at exit = Exit EV - Exit Net Debt
+    equity_value = exit_ev - exit_net_debt
+    if equity_value <= 0:
+        return None
+
+    # 9. PV of equity = Equity Value / (1 + hurdle)^years
+    pv_equity = equity_value / ((1.0 + hurdle_rate) ** hold_years)
+
+    # 10. Per share
+    return pv_equity / shares_out
+
+
+def residual_income_valuation(financials: dict, assumptions: dict = None) -> float | None:
+    """
+    Damodaran-style Residual Income (RI) valuation per share.
+
+    Value = Book Value + PV of (ROE_t - ke) x BV_{t-1} over forecast years
+            + Terminal (persisting residual income)
+
+    Required from financials: book_value_per_share, roe, cost_of_equity (ke)
+    Returns None if any required field is missing or invalid.
+
+    Default assumptions:
+        forecast_years     = 5
+        roe_fade           = linear to industry median (or to ke) over forecast
+        terminal_growth    = 0.03
+        persistence_factor = 0.4 (RI persists at 40% beyond forecast)
+    """
+    defaults = {
+        "forecast_years": 5,
+        "terminal_growth": 0.03,
+        "persistence_factor": 0.4,
+        "industry_median_roe": None,   # fade target; None -> fade to cost of equity
+    }
+    if assumptions:
+        defaults.update(assumptions)
+
+    book_value = financials.get("book_value_per_share")
+    roe = financials.get("roe")
+    ke = financials.get("cost_of_equity")
+
+    if book_value is None or roe is None or ke is None:
+        return None
+    if book_value <= 0 or ke <= 0:
+        return None
+
+    forecast_years = int(defaults["forecast_years"])
+    terminal_growth = float(defaults["terminal_growth"])
+    persistence = float(defaults["persistence_factor"])
+    fade_target = defaults["industry_median_roe"]
+    if fade_target is None:
+        fade_target = ke
+
+    # PV of residual income over the forecast window, ROE fading linearly
+    # from today's roe to fade_target over forecast_years.
+    pv_ri = 0.0
+    for t in range(1, forecast_years + 1):
+        roe_t = roe + (fade_target - roe) * t / forecast_years
+        ri_t = (roe_t - ke) * book_value
+        pv_ri += ri_t / ((1.0 + ke) ** t)
+
+    # Terminal value: residual income persists at persistence_factor beyond
+    # the forecast window, growing at terminal_growth.
+    ri_terminal_year = (fade_target - ke) * book_value
+    terminal = 0.0
+    if ke > terminal_growth and ri_terminal_year > 0:
+        continuing_ri = persistence * ri_terminal_year
+        terminal = continuing_ri / (ke - terminal_growth) / ((1.0 + ke) ** forecast_years)
+
+    return book_value + pv_ri + terminal
+
+
+def reconcile_methods(valuations: dict[str, float | None],
+                      threshold: float = 0.30) -> dict:
+    """
+    Cross-method reconciliation: compute the median of the non-None method
+    values and flag any method deviating more than `threshold` (default 30%)
+    from it.
+
+    valuations: {method_key: fair_value_or_None} — the 15 methods
+    Returns: {method_key: {"value": v, "outlier": bool, "deviation_pct": float}}
+    """
+    values = [v for v in valuations.values() if v is not None]
+    if len(values) < 3:
+        return {k: {"value": v, "outlier": False, "deviation_pct": 0.0}
+                for k, v in valuations.items()}
+    median = statistics.median(values)
+    out = {}
+    for k, v in valuations.items():
+        if v is None:
+            out[k] = {"value": None, "outlier": False, "deviation_pct": 0.0}
+        else:
+            dev = abs(v - median) / median if median != 0 else 0.0
+            out[k] = {"value": v, "outlier": dev > threshold, "deviation_pct": dev}
+    return out
+
+
+def monte_carlo_valuation(base_valuation_fn, param_distributions,
+                          n_sims: int = 5000, seed: int = 42):
+    """
+    Monte Carlo wrapper for any valuation method (FinRobot Monte Carlo operator).
+
+    Runs `n_sims` simulations, drawing each parameter from its declared
+    distribution, and returns the percentile distribution of the resulting
+    fair values. Not a standalone valuation method — a modifier for DCF/DDM
+    or any callable taking **params -> fair_value (float or None).
+
+    base_valuation_fn: callable taking **params -> fair_value
+    param_distributions: {param_name: (dist_type, args)}
+        dist_type: "normal" | "lognormal" | "uniform" | "triangular"
+        args: normal/lognormal -> (mean, sigma); uniform -> (low, high);
+              triangular -> (low, high, mode)
+    n_sims: number of simulations (default 5000)
+    seed: RNG seed for reproducibility (default 42)
+    Returns: {"p10": v, "p50": v, "p90": v, "mean": v, "std": v,
+              "samples": [...]}, or None if no simulation produced a value.
+    """
+    import math
+    import random
+
+    rng = random.Random(seed)
+    samples = []
+    for _ in range(int(n_sims)):
+        params = {}
+        for name, (dist, args) in param_distributions.items():
+            if dist == "normal":
+                params[name] = rng.gauss(*args)
+            elif dist == "lognormal":
+                mu, sigma = args
+                params[name] = math.exp(rng.gauss(mu, sigma))
+            elif dist == "uniform":
+                params[name] = rng.uniform(*args)
+            elif dist == "triangular":
+                params[name] = rng.triangular(*args)
+            else:
+                raise ValueError(f"unknown dist_type {dist!r}")
+        val = base_valuation_fn(**params)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            samples.append(float(val))
+    if not samples:
+        return None
+    samples.sort()
+    n = len(samples)
+
+    def _pct(p):
+        k = (n - 1) * p / 100.0
+        f = int(math.floor(k))
+        c = int(math.ceil(k))
+        if f == c:
+            return samples[f]
+        return samples[f] + (k - f) * (samples[c] - samples[f])
+
+    mean = sum(samples) / n
+    variance = sum((x - mean) ** 2 for x in samples) / n
+    return {
+        "p10": _pct(10), "p50": _pct(50), "p90": _pct(90),
+        "mean": mean, "std": math.sqrt(variance),
+        "samples": samples[:100],
+    }
+
+
+def peer_screen(target_symbol, query_fn, universe="NIFTY500", metrics=None,
+                max_peers: int = 20):
+    """
+    Automated comparable-company analysis (FinRobot peer-screen operator).
+
+    Gets the target's sector + market cap, selects peers in the same sector
+    with market cap within 0.5x–2.0x of the target, fetches the latest
+    normalized multiples for each, and returns target vs peer-median.
+
+    query_fn: callable(sql, args) -> list[tuple] (the existing DB connection)
+    universe: target universe (default NIFTY500)
+    metrics: normalized metric keys to compute; default
+        ["ev_ebitda", "pe", "pb", "ev_revenue", "p_fcf"]
+    max_peers: cap on peers returned, closest by market-cap proximity first
+
+    Returns: {"target": {...}, "peers": [ {...} ], "peer_median": {...},
+              "target_vs_peer_pct": {...}, "peer_count": int}
+    or None if the target has no usable sector/market cap or no peers.
+    """
+    if metrics is None:
+        metrics = ["ev_ebitda", "pe", "pb", "ev_revenue", "p_fcf"]
+
+    # 1. Target: sector from universe_constituents; market cap from fundamentals.
+    rows = query_fn(
+        "SELECT sector FROM universe_constituents WHERE symbol=%s AND active",
+        (target_symbol,))
+    if not rows or not rows[0][0]:
+        return None
+    sector = rows[0][0]
+
+    mcap_rows = query_fn(
+        "SELECT value FROM stock_fundamentals WHERE symbol=%s AND metric='market_cap' "
+        "AND ts >= now() - interval '400 days' ORDER BY ts DESC LIMIT 1",
+        (target_symbol,))
+    target_mcap = mcap_rows[0][0] if mcap_rows and mcap_rows[0][0] else None
+    if target_mcap is None or target_mcap <= 0:
+        return None
+
+    # 2. Peer candidates: same sector, active, exclude the target.
+    cand_rows = query_fn(
+        "SELECT symbol FROM universe_constituents WHERE sector=%s AND active "
+        "AND symbol<>%s",
+        (sector, target_symbol))
+    candidates = [r[0] for r in cand_rows]
+
+    # 3. Peer market caps (latest) → keep those within 0.5x–2.0x of target.
+    peer_caps = {}
+    if candidates:
+        placeholders = ",".join("%s" for _ in candidates)
+        cap_rows = query_fn(
+            f"SELECT DISTINCT ON (symbol) symbol, value FROM stock_fundamentals "
+            f"WHERE symbol IN ({placeholders}) AND metric='market_cap' "
+            f"AND ts >= now() - interval '400 days' "
+            f"ORDER BY symbol, ts DESC",
+            tuple(candidates))
+        peer_caps = {s: v for s, v in cap_rows if v and v > 0}
+    lo, hi = 0.5 * target_mcap, 2.0 * target_mcap
+    peers = [s for s, c in peer_caps.items() if lo <= c <= hi]
+    peers.sort(key=lambda s: abs(peer_caps[s] - target_mcap))
+    peers = peers[:max_peers]
+    if not peers:
+        return None
+
+    # 4. Latest normalized metrics for target + peers.
+    symbols = [target_symbol] + peers
+    placeholders = ",".join("%s" for _ in symbols)
+    metric_rows = query_fn(
+        f"SELECT DISTINCT ON (symbol, metric) symbol, metric, value "
+        f"FROM stock_fundamentals WHERE symbol IN ({placeholders}) "
+        f"AND metric IN ('pe','pb','ev_ebitda','total_revenue','fcf',"
+        f"'market_cap','total_debt','cash_and_equivalents') "
+        f"AND ts >= now() - interval '400 days' "
+        f"ORDER BY symbol, metric, ts DESC",
+        tuple(symbols))
+    snap = {}
+    for symbol, metric, value in metric_rows:
+        snap.setdefault(symbol, {})[metric] = value
+
+    def _norm(sym):
+        s = snap.get(sym, {})
+        mcap = s.get("market_cap") or 0
+        debt = s.get("total_debt") or 0
+        cash = s.get("cash_and_equivalents") or 0
+        ev = mcap + max(debt - cash, 0)
+        rev = s.get("total_revenue") or 0
+        fcf = s.get("fcf") or 0
+        out = {}
+        if s.get("pe"):
+            out["pe"] = s["pe"]
+        if s.get("pb"):
+            out["pb"] = s["pb"]
+        if s.get("ev_ebitda"):
+            out["ev_ebitda"] = s["ev_ebitda"]
+        if ev and rev > 0:
+            out["ev_revenue"] = ev / rev
+        if mcap > 0 and fcf > 0:
+            out["p_fcf"] = mcap / fcf
+        out["market_cap"] = mcap
+        return out
+
+    target_metrics = _norm(target_symbol)
+    peer_metrics_list = [_norm(s) for s in peers]
+
+    # 5. Peer medians per metric (need >= 2 peers for a meaningful median).
+    peer_median = {}
+    for m in metrics:
+        vals = [pm.get(m) for pm in peer_metrics_list if pm.get(m) is not None]
+        if len(vals) >= 2:
+            peer_median[m] = statistics.median(vals)
+
+    # 6. Target vs peer-median percent.
+    target_vs_peer_pct = {}
+    for m, med in peer_median.items():
+        tv = target_metrics.get(m)
+        if tv is not None and med:
+            target_vs_peer_pct[m] = (tv / med - 1.0) * 100.0
+
+    peers_out = []
+    for s, pm in zip(peers, peer_metrics_list):
+        peers_out.append({
+            "symbol": s,
+            "market_cap": pm.get("market_cap"),
+            **{m: pm.get(m) for m in metrics},
+        })
+
+    return {
+        "target": {
+            "symbol": target_symbol,
+            "sector": sector,
+            "market_cap": target_mcap,
+            **{m: target_metrics.get(m) for m in metrics},
+        },
+        "peers": peers_out,
+        "peer_median": peer_median,
+        "target_vs_peer_pct": target_vs_peer_pct,
+        "peer_count": len(peers),
+    }
 
 
 def _mean(vals):
@@ -628,7 +1007,7 @@ PRACTITIONER_COLS = ("graham", "graham_growth", "peg_lynch", "peer_multiple",
 ACADEMIC_COLS = ("residual_income", "intangible_ri", "easton_mpeg",
                  "damodaran_fcff", "epv", "ddm", "total_payout_ddm")
 EXTENDED_COLS = ("ev_ebitda_peer", "owner_earnings", "easton_mpeg",
-                 "intangible_ri", "total_payout_ddm")
+                 "intangible_ri", "total_payout_ddm", "lbo")
 
 VALUATION_CATALOG = (
     ("graham", "Graham Number", "valuation", "Practitioner", "Graham Conservative",
@@ -903,6 +1282,9 @@ def upsert_catalog(cur):
 
 
 def main() -> int:
+    from mdjob import connect, job_run  # deferred: valuation.py must import
+                                        # cleanly in the telegram image, which
+                                        # does not ship mdjob.py
     with job_run("stock-valuation") as run:
         today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0,
                                                    microsecond=0)
@@ -992,10 +1374,10 @@ def main() -> int:
                         "valuation_iqr, valuation_mad, valuation_min, valuation_max, "
                         "valuation_dispersion_pct, "
                         "ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri, "
-                        "total_payout_ddm, practitioner_fair_value, practitioner_methods, "
+                        "total_payout_ddm, lbo, practitioner_fair_value, practitioner_methods, "
                         "academic_fair_value, academic_methods, all_fair_value, all_methods) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
-                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                         rows)
                     cur.execute("DELETE FROM stock_valuation_methods WHERE ts = %s", (today,))
                     cur.executemany(

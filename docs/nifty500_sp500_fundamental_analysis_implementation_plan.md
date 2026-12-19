@@ -423,10 +423,7 @@ These are not style preferences; each was learned the hard way (see
 1. **No container registry.** Every new CronJob image follows the TX2-native build →
    `docker save | gzip` → per-worker `k3s ctr -n k8s.io images import` cycle (pi2's
    import runs detached). Budget this cycle per job; keep images on slim bases.
-2. **pi2 fragility.** 1 GB control-plane that wedges under API bursts. Schedules
-   staggered, `successfulJobsHistoryLimit: 3 / failedJobsHistoryLimit: 1`, mutations
-   one-at-a-time on load < 2, agent restarts one-by-one. This plan's logical jobs land
-   gradually across phases — never all at once.
+2. **pi2 fragility.** 1 GB plain worker (ex-control-plane moved to minipc/N100 on 2026-11-16) that wedges under API bursts. Schedules staggered, `successfulJobsHistoryLimit: 3 / failedJobsHistoryLimit: 1`, mutations one-at-a-time on load < 2, agent restarts one-by-one. This plan's logical jobs land gradually across phases — never all at once.
 3. **One health system.** `pipeline_heartbeat` + the `pipeline-health` CronJob are the
    single monitor; new data feeds register as heartbeat feed rows (image tag bump),
    not as parallel monitors.
