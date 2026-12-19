@@ -2,7 +2,7 @@
 
 > **Purpose:** one place that answers "what does each machine do, what breaks if it dies, and what must I
 > never do to it". Detail stays in the linked docs; this file is the index per node.
-> **Last verified: 2026-12-14** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2 Ready against k3s-cp. Orins removed from k3s 2026-12-14; run voice-services standalone (no k3s), DOWN since 2026-11-27 power cut. **37 CronJobs, none suspended**; `pipeline_heartbeat` 16/16 feeds `fresh`.
+> **Last verified: 2026-12-14** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2 Ready against k3s-cp. Orins removed from k3s 2026-12-14; run voice-services standalone (no k3s), DOWN since 2026-11-27 power cut. **55 CronJobs, none suspended**; `pipeline_heartbeat` 16/16 feeds `fresh`.
 > **Not re-verified 2026-11-15:** TX2 fixed config (TX2 disk WAS checked later that day: eMMC 60%, SSD 16%; the earlier "SSH auth failed" was a wrong SSH user — §5),
 > per-Pi thermal detail, pi1 24 h power acceptance.
 > The 2026-10-20 pi2 findings below still stand (reboot ~01:56 UTC, cause unknown, no journal trace; case removed
@@ -227,7 +227,7 @@ names only — the prediction scorecard recorded **0 Indian snapshots** (662 a d
 Pacific (`manifests/_common/sessions.py`); **do not move a price-writer schedule into another market's pre-open
 without re-testing that market's latest bar.**
 
-**All 37 CronJobs are unsuspended** (`spec.suspend: false` on every one, verified 2026-11-15) — including
+**All 55 CronJobs are unsuspended** (`spec.suspend: false` on every one, verified 2026-11-15) — including
 `nse-fundamentals`, whose "suspended until the first backfill completes" note in the ops manual §3 is **stale**.
 
 ### 3.1 Kubernetes CronJobs — which node runs each

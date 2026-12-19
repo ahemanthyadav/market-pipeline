@@ -5,6 +5,10 @@
 # fetch-data (OpenBB SDK), vectorbt + pandas-ta backtesting/indicators.
 # Re-freeze after any rebuild (`docker run --rm local/marketdata-data:vN pip freeze`).
 # NOTE: vectorbt requires pandas<3.0, so pandas stays on 2.3.3 (was 3.0.6).
+# sdmx1 and edgartools: unpinned pending network rebuild — pin after first
+# `docker run --rm local/marketdata-data:vN pip freeze`.
+edgartools
+sdmx1
 beautifulsoup4==4.15.0
 certifi==2026.7.22
 cffi==2.1.1
