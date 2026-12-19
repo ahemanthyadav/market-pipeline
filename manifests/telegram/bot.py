@@ -448,11 +448,12 @@ def _kronos_demo_input() -> dict:
 
     Kronos predicts from two time-scale token streams plus timestamp features.
     This stands in for a real market-data feed until one is wired in.
+    Uses seq_len=128 to match the ONNX model's rotary-attention requirement.
     """
     return {
-        "s1_ids": [[101, 202, 303, 404, 505]],
-        "s2_ids": [[10, 20, 30, 40, 50]],
-        "stamp": [[[0.1, 0.2, 0.3, 0.4, 0.5]] * 5],
+        "s1_ids": [[1] * 128],
+        "s2_ids": [[2] * 128],
+        "stamp": [[[0.1, 0.2, 0.3, 0.4, 0.5]] * 128],
     }
 
 
