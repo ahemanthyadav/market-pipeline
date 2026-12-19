@@ -23,5 +23,10 @@ COPY fx-fetcher.py intraday-fetcher.py nse-indices.py rates-fetcher.py \
      stock_screener.py stock_report.py valuation.py predictions.py \
      earnings_calendar.py accuracy_check.py membership_history.py nse_fundamentals.py \
      corporate_actions_backfill.py history_backfill.py fx-backfill.py fetch_data.py \
-     mdjob.py ml1.py ml3.py ml3_volatility.py pgcompat.py sessions.py ./
+     sec-fetcher.py cftc-fetcher.py finra-fetcher.py imf-fetcher.py oecd-fetcher.py \
+     ecb-fetcher.py federal_reserve-fetcher.py jodi-fetcher.py tmx-fetcher.py \
+     famafrench-fetcher.py cboe-fetcher.py deribit-fetcher.py bls-fetcher.py \
+     uscongress-fetcher.py usda-fetcher.py ustreasury-fetcher.py \
+     mdjob.py ml1.py ml3.py ml3_volatility.py pgcompat.py sessions.py \
+      sdmx/sdmx-fetcher.py edgar/edgar-fetcher.py ./
 CMD ["python", "stock_prices.py"]
