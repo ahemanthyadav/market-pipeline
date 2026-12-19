@@ -1,8 +1,10 @@
-# Frozen from the running image 2026-11-19 (pip freeze); re-freeze after any rebuild.
+# Frozen from the running image 2026-12-13 (pip freeze); re-freeze after any rebuild.
+# GPU build for Orin Nano (JetPack 7 / CUDA 13). CUDA libraries come from the host
+# via the NVIDIA container runtime (runtimeClassName: nvidia).
 fastapi==0.115.0
 uvicorn==0.30.0
 starlette==0.38.6
 pydantic==2.14.3
 piper-tts==1.8.0
-onnxruntime==1.32.0
+onnxruntime-gpu==1.32.0
 numpy==2.5.5

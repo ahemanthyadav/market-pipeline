@@ -1,5 +1,5 @@
-# TTS service — Piper HTTP server for Orin Nano (CPU inference via onnxruntime)
-# Build ON an Orin (arm64; the TX2 cannot build this), no registry (ADR 0004):
+# TTS service — Piper HTTP server for Orin Nano (GPU inference via onnxruntime-gpu)
+# Build ON orin1 (arm64, JetPack 7 / CUDA 13), no registry (ADR 0004):
 #   sudo docker build -t local/tts-service:vN .          # N = the tag in tts-service-deployment.yaml
 #   sudo docker save local/tts-service:vN | sudo k3s ctr -n k8s.io images import -
 # The voice (.onnx + .onnx.json) is NOT in the image: it is a hostPath on the node,
@@ -8,13 +8,15 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# ffmpeg converts Piper's WAV to the OGG/Opus Telegram voice messages need
+# CUDA libraries are mounted from the host by the NVIDIA container runtime.
+# Install only the CPU-side packages here; CUDA libs come from the host via runtimeClassName: nvidia.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libsndfile1 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# GPU-enabled packages. onnxruntime-gpu uses host CUDA via the NVIDIA container runtime.
 COPY requirements.txt .
 RUN pip3 install --no-cache-dir -r requirements.txt
 

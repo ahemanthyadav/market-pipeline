@@ -86,6 +86,16 @@ UP = re.compile(r"\b(rose|rises|rising|gain(?:ed|s)?|up|increas(?:ed|e|es)|highe
 DOWN = re.compile(r"\b(fell|falls|falling|declin(?:ed|e|es)|down|dropp?(?:ed|s)?|lower|slipp?(?:ed|s)?|slid|lost|loss(?:es)?|"
                   r"outflows?|sold|selling|sellers|shed|plung(?:ed|es)|tumbl(?:ed|es))\b", re.I)
 # "depreciated/strengthened" left out on purpose: for FX the direction depends on which currency is the subject.
+# Directional words used by check_directional_consistency (FinRobot narrative_divergence operator).
+DIR_WORD = re.compile(r"\b(grew|grow|growing|rose|rise|rising|increas|increased|increasing|"
+                      r"fell|fall|falling|declin|declined|declining|decreas|decreased|decreasing|"
+                      r"climb|climbed|climbing|jump|jumped|jumping|surg|surged|surging|"
+                      r"advanc|advanced|advancing|gain|gained|gaining|"
+                      r"drop|dropped|dropping|slide|slid|sliding|slip|slipped|slipping|"
+                      r"lost|lose|tumb|tumbled|plung|plunged)\b\s+"
+                      r"([-+−–]?\d[\d,]*(?:\.\d+)?)", re.I)
+# Fact keys that denote a delta (YoY / QoQ / change / growth) whose sign a direction word must match.
+DELTA_KEY = re.compile(r"(yoy|qoq|change|delta|pct_change|growth|diff)", re.I)
 
 
 def wrong_directions(text, facts):
@@ -121,6 +131,84 @@ def wrong_directions(text, facts):
             if s and len(s) == 1 and (True in s) != up:
                 bad.append(m.group(0).lstrip("+"))
     return bad
+
+
+# ---------------------------------------------------------------- P0 audit operators (FinRobot integration)
+
+def check_narrative_grounding(narrative: str, facts: dict):
+    """Verify every number in `narrative` is traceable to `facts`.
+
+    FinRobot narrative_numeric_grounding operator. Reuses bad_numbers() so a
+    number passes only if it matches a fact (rounded/truncated per the written
+    precision; percent form of a fact value allowed; small counts 0..10 allowed).
+
+    Returns (passed, [violations]).
+    """
+    bad = bad_numbers(narrative, facts)
+    return (len(bad) == 0, [f"{b} (not in facts)" for b in bad])
+
+
+def _collect_deltas(facts):
+    """abs(delta value) -> set of signs, for fact keys that denote a delta.
+
+    Only keys whose name contains a delta marker (yoy, qoq, change, delta,
+    pct_change, growth, diff) are considered — a direction word ("revenue grew")
+    is checked against the delta fact, not against a level.
+    """
+    deltas = {}
+
+    def walk(v, key=""):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, k)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, key)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and v != 0:
+            if DELTA_KEY.search(key or ""):
+                for r in {round(abs(v), 2), round(abs(v), 1), round(abs(v))}:
+                    deltas.setdefault(r, set()).add(v > 0)
+    walk(facts)
+    return deltas
+
+
+def check_directional_consistency(narrative: str, facts: dict):
+    """Directional words vs fact deltas (YoY, QoQ, change…).
+
+    FinRobot narrative_divergence operator. A direction word ("grew 12.5%",
+    "fell 5.2") applies to the number right after it; that number is matched
+    (by magnitude, rounded/truncated) against a fact delta, and the word's sign
+    must agree with the fact's sign. Levels and numbers with no matching delta
+    fact are skipped (they are covered by bad_numbers / wrong_directions).
+
+    Returns [violations], empty = OK.
+    """
+    deltas = _collect_deltas(facts)
+    if not deltas:
+        return []
+    violations = []
+    for m in DIR_WORD.finditer(narrative):
+        word = m.group(1).lower()
+        num_str = m.group(2)
+        try:
+            v = float(num_str.replace(",", "").replace("−", "-").replace("+", ""))
+        except ValueError:
+            continue
+        up = word in {"grew", "grow", "growing", "rose", "rise", "rising",
+                      "increase", "increased", "increasing", "climb", "climbed",
+                      "climbing", "jump", "jumped", "jumping", "surg", "surged",
+                      "surging", "advanc", "advanced", "advancing", "gain",
+                      "gained", "gaining"}
+        matched = None
+        for r in {round(abs(v), 2), round(abs(v), 1), round(abs(v))}:
+            if r in deltas:
+                signs = deltas[r]
+                if len(signs) == 1:
+                    matched = next(iter(signs))
+                break
+        if matched is not None and matched != up:
+            violations.append(f"{word} {num_str} (fact delta has opposite sign)")
+    return violations
 
 
 def strip_fences(text):

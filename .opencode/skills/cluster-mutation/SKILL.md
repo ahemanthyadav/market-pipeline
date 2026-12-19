@@ -1,6 +1,6 @@
 ---
 name: Cluster Mutation Discipline
-description: Use before ANY cluster change — kubectl applies, agent restarts, StatefulSet edits, backfill launches, image imports. pi2 (1 GB control-plane) wedges under load; the rules here are what keep it alive. Load this instead of re-deriving the quiet-window rules from ops manual §8.
+description: Use before ANY cluster change — kubectl applies, agent restarts, StatefulSet edits, backfill launches, image imports. pi2 (1 GB plain worker, ex-control-plane moved to minipc/N100 on 2026-11-16) wedges under load; the rules here are what keep it alive. Load this instead of re-deriving the quiet-window rules from ops manual §8.
 ---
 
 # Cluster mutation discipline

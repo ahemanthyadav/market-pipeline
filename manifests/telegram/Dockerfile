@@ -10,6 +10,8 @@
 #   docker save local/telegram-digest:vN | gzip > telegram-digest-vN.tar.gz
 FROM python:3.12-slim
 WORKDIR /app
+# ffmpeg: convert Telegram Ogg Opus voice notes to WAV for whisper.cpp STT
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 # requirements.lock (AR-5): installed from the lock since v9 (2026-10-18).
 COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock

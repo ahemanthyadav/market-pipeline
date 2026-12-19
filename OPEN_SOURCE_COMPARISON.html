@@ -1,0 +1,210 @@
+<h1 id="marketdata-open-source-comparison-adoption-plan">marketdata — Open-Source Comparison &amp; Adoption Plan</h1>
+<p><strong>Project</strong>: marketdata (WRITE pipeline: 36 CronJobs → TimescaleDB → Grafana/Telegram/marketview)</p>
+<hr />
+<h2 id="adopt-now">✅ ADOPT NOW</h2>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Why</th>
+<th>Integration Point</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>OpenBB SDK</strong></td>
+<td>Read-only client; TimescaleDB native; Python SDK; provider abstraction</td>
+<td><code>pipx install openbb</code> on admin workstation/pi1; <code>/openbb</code> Telegram command via <code>stocks.py</code>; direct TimescaleDB access</td>
+</tr>
+<tr>
+<td><strong>OpenBB Terminal</strong></td>
+<td>Interactive UI; no k3s deployment needed</td>
+<td><code>pipx install openbb</code> on admin workstation/pi1</td>
+</tr>
+<tr>
+<td><strong>vectorbt</strong></td>
+<td>Python-native vectorized backtesting; TimescaleDB-ready; replaces backtrader</td>
+<td>Backtesting engine for strategy validation</td>
+</tr>
+<tr>
+<td><strong>pandas-ta</strong></td>
+<td>Pure Python indicators (130+); drop TA-Lib C dep</td>
+<td>Replace TA-Lib in all indicator calculations</td>
+</tr>
+<tr>
+<td><strong>Kronos</strong></td>
+<td>Candlestick transformer (~50MB ONNX); runs on TX2 CPU microservice</td>
+<td>Deploy ONNX on TX2 CPU → next-candle prediction microservice</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="evaluate-later">⏳ EVALUATE LATER</h2>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>When</th>
+<th>Condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>QuantLib</strong></td>
+<td>If derivatives/options pricing needed</td>
+<td>Only for options/futures pricing</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="skip-replace">❌ SKIP / REPLACE</h2>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Action</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>OpenStock</strong></td>
+<td>SKIP</td>
+<td>Duplicates marketview; Node.js &gt;1GB, no ARM64, TradingView CDN lock-in</td>
+</tr>
+<tr>
+<td><strong>Fincept</strong></td>
+<td>SKIP</td>
+<td>SourceForge, unknown maintenance, likely .NET</td>
+</tr>
+<tr>
+<td><strong>FinRobot</strong></td>
+<td>SKIP</td>
+<td>Replaces LangGraph; no factcheck/human gate; SourceForge risk</td>
+</tr>
+<tr>
+<td><strong>FinGPT</strong></td>
+<td>SKIP</td>
+<td>Model-centric; real-time feeds = write risk; SourceForge</td>
+</tr>
+<tr>
+<td><strong>Kronos (core)</strong></td>
+<td>SKIP</td>
+<td>SourceForge; wrong layer (price prediction)</td>
+</tr>
+<tr>
+<td><strong>backtrader</strong></td>
+<td>REPLACE → vectorbt</td>
+<td>Unmaintained</td>
+</tr>
+<tr>
+<td><strong>TA-Lib</strong></td>
+<td>REPLACE → pandas-ta</td>
+<td>C-dep; pandas-ta is pure Python</td>
+</tr>
+<tr>
+<td><strong>yfinance (prod)</strong></td>
+<td>REPLACE → Polygon.io/Bloomberg</td>
+<td>No SLA, unreliable scraper</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="6-week-sprint-plan">📋 6-Week Sprint Plan</h2>
+<table>
+<thead>
+<tr>
+<th>Week</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1</strong></td>
+<td><code>pipx install openbb</code> on admin workstation → configure TimescaleDB (read-only)</td>
+</tr>
+<tr>
+<td><strong>2</strong></td>
+<td>Add <code>/openbb</code> command to Telegram bot via <code>stocks.py</code></td>
+</tr>
+<tr>
+<td><strong>3</strong></td>
+<td>Deploy <strong>Kronos</strong> ONNX on TX2 CPU → next-candle prediction microservice</td>
+</tr>
+<tr>
+<td><strong>4</strong></td>
+<td>Replace <code>yfinance</code> in <code>data/fetch_data.py</code> with OpenBB providers + TimescaleDB</td>
+</tr>
+<tr>
+<td><strong>5</strong></td>
+<td>Migrate <code>backtrader</code> → <code>vectorbt</code> in backtest scripts</td>
+</tr>
+<tr>
+<td><strong>6</strong></td>
+<td>Migrate <code>TA-Lib</code> → <code>pandas-ta</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="critical-gaps-you-must-build-100">🔧 Critical Gaps (You Must Build 100%)</h2>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Must Build</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Observability</strong></td>
+<td>Prometheus + Grafana + Alertmanager + data freshness probes</td>
+</tr>
+<tr>
+<td><strong>Deployment/DR</strong></td>
+<td>ArgoCD + Velero + pgBackRest (TimescaleDB)</td>
+</tr>
+<tr>
+<td><strong>Health Probes</strong></td>
+<td>liveness/readiness/startup + data freshness + synthetic transactions</td>
+</tr>
+<tr>
+<td><strong>Data Provider</strong></td>
+<td>Replace yfinance → Polygon.io / Bloomberg / Refinitiv</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="repos-to-reference">🔗 Repos to Reference</h2>
+<table>
+<thead>
+<tr>
+<th>Repo</th>
+<th>URL</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OpenBB</td>
+<td>https://github.com/OpenBB-finance/OpenBBTerminal</td>
+<td>Core terminal + SDK</td>
+</tr>
+<tr>
+<td>vectorbt</td>
+<td>https://github.com/polakowo/vectorbt</td>
+<td>Backtesting</td>
+</tr>
+<tr>
+<td>pandas-ta</td>
+<td>https://github.com/twopirllc/pandas-ta</td>
+<td>Indicators</td>
+</tr>
+<tr>
+<td>Kronos</td>
+<td>https://github.com/NVIDIA/Kronos</td>
+<td>ML prediction</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p><em>This document is for the marketdata project agent. See ARCHITECTURE_COMPARISON.md for full cross-project analysis.</em></p>

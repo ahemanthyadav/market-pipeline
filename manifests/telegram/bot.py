@@ -49,6 +49,7 @@ import psycopg
 import requests
 
 import stocks
+import openbb_cmd
 import users
 import router
 import voice
@@ -59,6 +60,9 @@ OWNER = os.environ["TELEGRAM_CHAT_ID"]
 ALLOWED = OWNER   # back-compat alias for the single-user name
 API = f"https://api.telegram.org/bot{TOKEN}"
 FILE_API = f"https://api.telegram.org/file/bot{TOKEN}"
+# Kronos inference endpoint (POST /predict). Override with the KRONOS_URL env var;
+# the default uses the minipc node name (no IP addresses in tracked files — AGENTS.md §8).
+KRONOS_URL = os.environ.get("KRONOS_URL", "http://minipc:8081/predict")
 # True only while handle() is answering a voice note. run_command() reads it, so the
 # read-only rule for voice holds on every routing path, exactly like the ADMIN check.
 VOICE_TURN = {"on": False}
@@ -153,34 +157,57 @@ def cmd_route(text: str, chat: str = None) -> str:
 def _help_text() -> str:
     return (
         "<b>Marketfredbot</b> — read-only commands "
-        "(type them, or send a short voice note: “TCS price”):\n"
+        "(type them, or send a short voice note: “TCS price”):\n\n"
+        "<b>Questions &amp; Intelligence</b>\n"
+        "/ask <i>question</i> — question answered from stored facts only (numbers checked); AI off → facts table\n"
+        "/route <i>natural language</i> — natural-language → command (e.g. <code>/route tcs price</code>)\n\n"
+        "<b>Stocks &amp; Analysis</b>\n"
+        "/stock <i>symbol</i> — price, trend, score, valuation, news for one stock\n"
+        "/valuation <i>symbol</i> — all 15 intrinsic valuation methods, fair value + upside\n"
+        "/comps <i>symbol</i> — peer comps: sector/size-matched comparables\n"
+        "/top <i>factor</i> <i>universe</i> — best by value|quality|growth|momentum|risk (nifty|sp500|sp400|sp600|microcap)\n"
+        "/multibagger <i>universe</i> — small, fast-growing, high-return candidates\n"
+        "/sectors <i>universe</i> — sector medians + fair-value gap (ADR 0026)\n"
+        "/news <i>symbol</i> — tagged headlines + sentiment\n\n"
+        "<b>Market Overview</b>\n"
+        "/world <i>region</i> — all world indices: day, 1m, YTD (/world asia)\n"
+        "/index <i>name</i> — one index in depth: 1w–1y, 52w range, trend, RSI\n"
+        "/sp500 — S&amp;P 500 in depth: close, trend, median P/E/P/B, market cap\n"
+        "/world — all world indices: close, day, 1m, YTD\n"
+        "/nifty · /sensex · /gold — close, day, YTD, 52w range, trend\n"
+        "/vix — VIX + India VIX\n"
+        "/fx — USD/INR and other currency pairs\n"
+        "/macro — gold in INR, yield spreads, FII vs Nifty\n"
+        "/openbb price <symbol> — delayed US price via OpenBB (last, change, cap)\n"
+        "/openbb quote <symbol> — full delayed US quote via OpenBB (bid/ask, day, 52w)\n"
+        "/openbb news <symbol> — recent US company news via OpenBB\n"
+        "/openbb profile <symbol> — US company profile via OpenBB (sector, industry)\n\n"
+        "<b>Screening &amp; Tracking</b>\n"
+        "/scores — screener top-5 today\n"
+        "/multibagger <i>universe</i> — small, fast-growing, high-return candidates\n"
+        "/movers — entered / left the screener top-20\n"
+        "/track — how the screener's picks have done\n"
+        "/regime — breadth / trend / momentum traffic light\n"
+        "/earnings — upcoming earnings: watchlist + core top-25\n"
+        "/scorecard — have the system's picks worked? (ADR 0028)\n"
+        "/calibration — factor ICs, archetype returns, MB gate margins, shrunk weights\n"
+        "/methods — valuation &amp; scientific method catalog — formulas + sources\n\n"
+        "<b>Watchlist &amp; Alerts</b>\n"
+        "/watch — YOUR watchlist + holdings P&amp;L (add/rm); private to this chat\n"
+        "/digest — your daily digest on demand\n"
+        "/track — how the screener's picks have done\n\n"
+        "<b>System &amp; Pipeline</b>\n"
         "/status — pipeline heartbeat freshness\n"
+        "/fii — latest FII/DII net + 5-session FII trend\n"
+        "/kronos — Kronos model direction read (demo; minipc:8081)\n"
         "/vix — VIX + India VIX\n"
         "/nifty · /sensex · /gold — close, day, YTD, 52w range, trend\n"
-        "/fii — latest FII/DII net + 5-session FII trend\n"
-        "/scores — screener top-5 today\n"
-        "/stock TCS — price, trend, score, valuation, news for one stock\n"
-        "/news TCS — tagged headlines + sentiment\n"
-        "/ask TCS outlook — question answered from stored facts only (numbers checked); AI off → facts table\n"
-        "/top growth sp500 — best by value|quality|growth|momentum|risk "
-        "(universes: nifty, sp500, sp400, sp600, microcap)\n"
-        "/multibagger sp500 — small, fast-growing, high-return candidates\n"
-        "/movers — who entered/left the screener top-20\n"
-        "/sectors sp500 — sector medians + fair-value gap (ADR 0026)\n"
-        "/track — how the screener's picks have done\n"
-        "/regime — breadth / trend / momentum traffic light per market\n"
-        "/earnings — upcoming dates: your watchlist + core top-25s\n"
-        "/scorecard — have the system's picks worked? (ADR 0028)\n"
-        "/watch — YOUR watchlist + holdings P&amp;L (add/rm); private to this chat\n"
-        "/world — every index: close, day, 1m, YTD (/world asia)\n"
-        "/index nikkei — one index in depth: 1w–1y, 52w range, trend, RSI\n"
-        "/sp500 — S&P 500: close, trend, median P/E/P/B, market cap\n"
-        "/valuation PLTR — all 15 intrinsic valuation methods, fair value + upside\n"
-        "/calibration — factor ICs, archetype excess returns, MB gate margins, shrunk weights\n"
-        "/methods — method catalog; /methods graham for formula + source\n"
-        "/fx — USD/INR and the other pairs\n"
-        "/macro — gold in INR, yield spreads, FII vs Nifty\n"
-        "/digest — your daily digest on demand\n"
+        "/fii — latest FII/DII net + 5-session FII trend\n\n"
+        "<b>Utilities</b>\n"
+        "/methods — valuation &amp; scientific method catalog — formulas + sources\n"
+        "/calibration — factor ICs, archetype returns, MB gate margins, shrunk weights\n"
+        "/route <i>natural language</i> — natural-language → command\n"
+        "/help — All commands\n\n"
         "Daily digest: 08:00 IST · change alerts after the screener run (shared screener "
         "changes + your own watchlist)\n"
         "AI: append <code>ai</code>, <code>explain</code>, <code>why</code> or <code>?</code> to any command "
@@ -241,6 +268,11 @@ def cmd_valuation(text: str) -> str:
     return stocks.valuation_text(query, _arg(text))
 
 
+def cmd_comps(text: str) -> str:
+    """Peer comps — sector/size-matched comparables for one stock."""
+    return stocks.peer_screen_text(query, _arg(text))
+
+
 def cmd_calibration(_text: str) -> str:
     """Latest factor & archetype calibration results (classifier loop)."""
     return stocks.calibration_text(query)
@@ -283,8 +315,26 @@ def _arg(text: str) -> str:
     return text.partition(" ")[2].strip()
 
 
+def _parse_debate(arg: str):
+    """Return (want_debate, symbol). The symbol is the first token; 'debate' as the last
+    word, or 'ai' together with 'bull'/'bear' in the query, opts into the bull/bear
+    narrative (gated on BOT_AI_COMMENTARY=1 inside stocks.bull_bear_text)."""
+    words = arg.split()
+    if not words:
+        return False, arg
+    symbol = words[0]
+    rest = " ".join(words[1:])
+    want_debate = False
+    if rest.strip().lower() == "debate":
+        want_debate = True
+    elif "ai" in rest.split() and ("bull" in arg.lower() or "bear" in arg.lower()):
+        want_debate = True
+    return want_debate, symbol
+
+
 def cmd_stock(text: str) -> str:
     arg = _arg(text)
+    want_debate, arg = _parse_debate(arg)
     row, problem, note = stocks.pick_one_ex(query, arg)
     if row and str(row[0]).startswith("^"):
         idx = stocks.find_index(query, row[0]) or [(row[0], row[1] or row[0])]
@@ -297,7 +347,12 @@ def cmd_stock(text: str) -> str:
             notice = (f"↪️ <i><b>{html.escape(arg)}</b> is an index, not a stock — running "
                       f"<code>/index {html.escape(idx[0][0])}</code>:</i>\n")
             return notice + stocks.index_card(query, idx[0][0], idx[0][1])
-    return problem or ((note + "\n") if note else "") + stocks.stock_card(query, row)
+    result = problem or ((note + "\n") if note else "") + stocks.stock_card(query, row)
+    if want_debate:
+        debate = stocks.bull_bear_text(query, arg)
+        if debate:
+            result += debate
+    return result
 
 
 def cmd_news(text: str) -> str:
@@ -353,6 +408,82 @@ def cmd_macro(_text: str) -> str:
     return stocks.macro_text(query)
 
 
+# ---------------------------------------------------------------- /kronos (Kronos model)
+
+def _flatten_logits(logits):
+    """Flatten s1_logits / s2_logits (list or nested list) into a list of floats.
+
+    Non-numeric entries are silently skipped so a malformed payload never raises.
+    """
+    flat = []
+
+    def walk(x):
+        if isinstance(x, (list, tuple)):
+            for item in x:
+                walk(item)
+        else:
+            try:
+                flat.append(float(x))
+            except (TypeError, ValueError):
+                pass
+
+    walk(logits)
+    return flat
+
+
+def _logits_readable(logits) -> str:
+    """Describe one logits tensor as count, mean, range and first→last direction."""
+    vals = _flatten_logits(logits)
+    if not vals:
+        return "no logits in response"
+    mean = sum(vals) / len(vals)
+    direction = "up" if vals[-1] >= vals[0] else "down"
+    return (f"{len(vals)} logits · mean {mean:+.3f} · "
+            f"range [{min(vals):+.3f}, {max(vals):+.3f}] · "
+            f"first→last {vals[0]:+.3f} → {vals[-1]:+.3f} ({direction})")
+
+
+def _kronos_demo_input() -> dict:
+    """Synthesize a demo Kronos input (s1_ids, s2_ids, stamp).
+
+    Kronos predicts from two time-scale token streams plus timestamp features.
+    This stands in for a real market-data feed until one is wired in.
+    """
+    return {
+        "s1_ids": [[101, 202, 303, 404, 505]],
+        "s2_ids": [[10, 20, 30, 40, 50]],
+        "stamp": [[[0.1, 0.2, 0.3, 0.4, 0.5]]],
+    }
+
+
+def cmd_kronos(_text: str) -> str:
+    """Kronos model direction read (demo).
+
+    POSTs a demo input to the Kronos /predict endpoint on minipc:8081 and
+    reports s1_logits / s2_logits as readable text with a trend direction.
+    Override the endpoint with the KRONOS_URL env var.
+    """
+    payload = _kronos_demo_input()
+    try:
+        r = requests.post(KRONOS_URL, json=payload, timeout=30)
+        r.raise_for_status()
+        data = r.json()
+    except Exception as exc:  # noqa: BLE001 — one bad call must not kill the loop
+        return (f"Kronos prediction unavailable ({exc.__class__.__name__}). "
+                f"Endpoint: {KRONOS_URL}")
+    if not isinstance(data, dict):
+        return "Kronos returned an unexpected response (not a JSON object)."
+    s1 = data.get("s1_logits")
+    s2 = data.get("s2_logits")
+    lines = ["<b>Kronos</b> — market direction (demo input)"]
+    lines.append(f"s1: {_logits_readable(s1)}")
+    lines.append(f"s2: {_logits_readable(s2)}")
+    lines.append("")
+    lines.append("<i>Demo: s1_ids/s2_ids/stamp are synthesized. Wire live market "
+                 "data into the input for a real forecast.</i>")
+    return "\n".join(lines)
+
+
 def cmd_world(text: str) -> str:
     region, problem = stocks.parse_world(text)
     return problem or stocks.world_text(query, region)
@@ -360,6 +491,33 @@ def cmd_world(text: str) -> str:
 
 def cmd_fx(_text: str) -> str:
     return stocks.fx_text(query)
+
+
+def cmd_openbb(text: str) -> str:
+    """Live US market data via the OpenBB SDK: /openbb price | quote | news | profile.
+
+    A name ("apple") is resolved to a US ticker through symbol_lookup, which reads
+    the live TimescaleDB universe; Indian symbols (.NS/.BO) fall back to /stock.
+    """
+    parts = (text or "").split()
+    sub = parts[1].lower() if len(parts) > 1 else ""
+    rest = " ".join(parts[2:]).strip() if len(parts) > 2 else ""
+    if not sub:
+        return openbb_cmd.usage()
+    if sub in ("price", "quote", "news", "profile"):
+        if not rest:
+            return openbb_cmd.usage()
+        sym = symbol_lookup(rest)
+        if not sym:
+            return (f"Couldn't resolve <code>{html.escape(rest)}</code> to a symbol. "
+                    f"Try a US ticker like AAPL or a company name, e.g. "
+                    f"<code>/openbb price apple</code>.")
+        if sym.endswith((".NS", ".BO")):
+            return (f"{html.escape(sym)} is an Indian stock — the OpenBB SDK covers "
+                    f"US equities (delayed Nasdaq quotes). Use "
+                    f"<code>/stock {html.escape(sym)}</code> instead.")
+        return getattr(openbb_cmd, sub)(sym)
+    return openbb_cmd.usage()
 
 
 def cmd_watch(text: str, chat: str = None) -> str:
@@ -471,14 +629,17 @@ COMMANDS = {
     "earnings": cmd_earnings,
     "scorecard": cmd_scorecard,
     "macro": cmd_macro,
+    "openbb": cmd_openbb,
     "world": cmd_world,
     "index": cmd_index,
     "sp500": cmd_sp500,
     "valuation": cmd_valuation,
+    "comps": cmd_comps,
     "calibration": cmd_calibration,
     "methods": cmd_methods,
     "fx": cmd_fx,
     "usdinr": cmd_fx,
+    "kronos": cmd_kronos,
     "watch": cmd_watch,
     "users": cmd_users,
     "adduser": cmd_adduser,
@@ -547,6 +708,23 @@ def send(text: str, chat: str = None) -> None:
                       timeout=30)
     if r.status_code != 200 or not r.json().get("ok"):
         print(f"ERROR sendMessage {r.status_code}: {r.text[:200]}", flush=True)
+
+
+def _send_voice(audio_bytes: bytes, chat: str) -> None:
+    """Send OGG/Opus audio as a Telegram voice message."""
+    r = requests.post(f"{API}/sendVoice",
+                      files={"voice": ("reply.ogg", audio_bytes, "audio/ogg")},
+                      data={"chat_id": str(chat)},
+                      timeout=30)
+    if r.status_code != 200 or not r.json().get("ok"):
+        print(f"ERROR sendVoice {r.status_code}: {r.text[:200]}", flush=True)
+
+
+def _voice_reply(text: str, chat: str) -> None:
+    """During a voice turn, speak `text` via TTS and send the audio back."""
+    ok, payload = voice.speak(text, requests)
+    if ok and payload:
+        _send_voice(payload, chat)
 
 
 def handle(update: dict) -> None:
@@ -625,6 +803,8 @@ def _handle(update: dict) -> None:
             try:
                 out = run_command(r_cmd, full_text, chat)
                 send(notice + with_ai_takeaway(out, r_cmd, want_ai), chat)
+                if VOICE_TURN["on"]:
+                    _voice_reply(out, chat)
                 print(f"routed /{r_cmd} ({r_conf})", flush=True)
                 return
             except Exception as exc:  # noqa: BLE001 - one bad query must not kill the loop
@@ -678,11 +858,15 @@ def _handle(update: dict) -> None:
                 try:
                     out = run_command(r_cmd, full_text, chat)
                     send(notice + with_ai_takeaway(out, r_cmd, want_ai), chat)
+                    if VOICE_TURN["on"]:
+                        _voice_reply(out, chat)
                     print(f"routed /{r_cmd} ({r_conf}) after handler failure", flush=True)
                     return
                 except Exception as exc:  # noqa: BLE001
                     print(f"ERROR routed /{r_cmd}: {exc}", flush=True)
         send(reroute_notice + with_ai_takeaway(result, cmd, want_ai), chat)
+        if VOICE_TURN["on"]:
+            _voice_reply(result, chat)
         print(f"answered /{cmd}", flush=True)
     except Exception as exc:  # noqa: BLE001 - one bad query must not kill the loop
         print(f"ERROR /{cmd}: {exc}", flush=True)
@@ -726,8 +910,9 @@ def poll_forever() -> None:
 
 
 MENU = [
+    ("ask", "Question answered from stored facts only — /ask TCS outlook"),
     ("stock", "Price, trend, score, valuation, news — /stock TCS"),
-    ("watch", "Your watchlist + holdings P&L (add / rm)"),
+    ("news", "Tagged headlines + sentiment — /news TCS"),
     ("top", "Best by factor — /top growth sp500"),
     ("multibagger", "Small, fast-growing, high-return candidates"),
     ("movers", "Entered / left the screener top-20"),
@@ -736,16 +921,16 @@ MENU = [
     ("scorecard", "Have the system's picks worked? (ADR 0028)"),
     ("regime", "Breadth / trend / momentum traffic light"),
     ("track", "How the screener's picks have done"),
-    ("news", "Tagged headlines + sentiment — /news TCS"),
-    ("ask", "Question answered from stored facts only — /ask TCS outlook"),
     ("world", "All world indices: day, 1m, YTD — /world asia"),
     ("index", "One index in depth — /index nikkei"),
     ("sp500", "S&P 500 in depth — close, trend, median P/E/P/B, cap"),
     ("valuation", "All 15 intrinsic valuation methods — /valuation PLTR"),
+    ("comps", "Peer comps — sector/size-matched comparables — /comps RELIANCE.NS"),
     ("calibration", "Factor ICs, archetype returns, MB gate margins, shrunk weights"),
     ("methods", "Valuation & scientific method catalog — formulas + sources"),
     ("fx", "USD/INR and other currency pairs"),
     ("macro", "Gold in INR, yield spreads, FII vs Nifty"),
+    ("openbb", "Live US quotes, news and profiles — /openbb price AAPL"),
     ("scores", "Screener top-5"),
     ("digest", "Daily digest on demand"),
     ("status", "Pipeline heartbeat freshness"),
@@ -754,8 +939,10 @@ MENU = [
     ("sensex", "Sensex"),
     ("gold", "Gold futures"),
     ("fii", "FII/DII net flows"),
+    ("kronos", "Kronos model direction read (demo)"),
     ("help", "All commands"),
     ("route", "Natural-language → command: /route tcs price"),
+    ("watch", "Your watchlist + holdings P&L (add / rm)"),
 ]
 
 

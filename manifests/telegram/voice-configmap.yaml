@@ -1,0 +1,22 @@
+# Voice-services configuration for the Telegram bot.
+#
+# STT:  orin1 Tailscale IP:8000  (POST /transcribe)
+# TTS:  orin2 Tailscale IP:8001  (POST /speak  -> OGG/Opus audio)
+#
+# The real Tailscale IPs come from the untracked per-board config
+# orin/config/orin-config.<hostname> and are substituted at deploy
+# time. No real IPs may live in tracked files (AGENTS.md rule 8).
+#
+# Deploy:
+#   Replace @@ORIN1_TAILSCALE_IP@@ and @@ORIN2_TAILSCALE_IP@@ with the
+#   values from orin/config/orin-config.<hostname>, then:
+#     kubectl apply -f manifests/telegram/voice-configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-config
+  namespace: market-data
+data:
+  STT_URL: "http://@@ORIN1_TAILSCALE_IP@@:8000/inference"
+  STT_AUDIO_FIELD: "file"
+  TTS_URL: "http://@@ORIN2_TAILSCALE_IP@@:8001"

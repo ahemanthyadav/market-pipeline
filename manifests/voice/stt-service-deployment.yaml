@@ -17,16 +17,15 @@ spec:
     spec:
       restartPolicy: Always
       nodeName: orin1
-      nodeSelector:
-        hardware: orin-cpu
       tolerations:
         - key: gpu
           operator: Equal
           value: orin
           effect: NoSchedule
+      runtimeClassName: nvidia
       containers:
         - name: stt
-          image: local/stt-service:v3
+          image: local/stt-service:v5
           imagePullPolicy: Never
           ports:
             - containerPort: 8000
@@ -34,9 +33,11 @@ spec:
             requests:
               memory: "768Mi"
               cpu: "500m"
+              nvidia.com/gpu: 1
             limits:
               memory: "2Gi"
               cpu: "2"
+              nvidia.com/gpu: 1
           env:
             # Optional shared token: once the Secret `voice-api-token` (key `token`) exists,
             # /transcribe and /speak require `Authorization: Bearer <token>`. Until then the
@@ -49,9 +50,9 @@ spec:
                   key: token
                   optional: true
             - name: WHISPER_DEVICE
-              value: "cpu"
+              value: "cuda"
             - name: WHISPER_COMPUTE_TYPE
-              value: "int8"
+              value: "float16"
             - name: WHISPER_MODEL
               value: "tiny"
           volumeMounts:

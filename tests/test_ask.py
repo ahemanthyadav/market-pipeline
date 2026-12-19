@@ -6,6 +6,7 @@
 import os
 import sys
 import types
+import json
 import unittest
 from pathlib import Path
 
@@ -157,6 +158,65 @@ class FactsFallbackGatewayCalls(unittest.TestCase):
             ask.stocks.pick_one_ex = real
         self.assertEqual(seen[0], ("zorblat frimble quux wibble", True))
         self.assertEqual([ai for _arg, ai in seen[1:]], [False] * 4)
+
+
+class DebateTest(unittest.TestCase):
+    """P2 Debate Narrative: bull/bear opt-in skill for /stock."""
+
+    def setUp(self):
+        resolver._universe.update(rows=None, at=0.0)
+        os.environ["BOT_AI_COMMENTARY"] = "1"
+
+    def tearDown(self):
+        os.environ.pop("BOT_AI_COMMENTARY", None)
+
+    def test_debate_passes_with_correct_numbers(self):
+        facts = {"symbol": "TCS.NS", "name": "TCS Ltd.", "sector": "IT",
+                 "universe": "NIFTY500", "metrics": {"close": 3450.0, "pe": 24.0}}
+        asker = lambda m: json.dumps({"bull": "TCS trades at 24 P/E, close 3450.",
+                                      "bear": "At 3450 close and 24 P/E, TCS is richly priced."})
+        out = ask.debate_answer(facts, asker)
+        self.assertIsNotNone(out)
+        self.assertIn("Bull case:", out)
+        self.assertIn("Bear case:", out)
+        self.assertIn("24 P/E", out)
+
+    def test_debate_rejects_hallucinated_number(self):
+        facts = {"symbol": "TCS.NS", "metrics": {"close": 3450.0, "pe": 24.0}}
+        asker = lambda m: json.dumps({"bull": "TCS trades at 99 P/E.",
+                                      "bear": "TCS close is 3450."})
+        out = ask.debate_answer(facts, asker)
+        self.assertIsNone(out)
+
+    def test_debate_rejects_wrong_direction(self):
+        # fact change_pct is negative (-2.0): "rose 2.0%" contradicts the sign.
+        facts = {"symbol": "TCS.NS", "metrics": {"change_pct": -2.0}}
+        asker = lambda m: json.dumps({"bull": "TCS rose 2.0%.",
+                                      "bear": "TCS fell 2.0%."})
+        out = ask.debate_answer(facts, asker)
+        self.assertIsNone(out)
+
+    def test_debate_retries_then_accepts(self):
+        facts = {"symbol": "TCS.NS", "metrics": {"close": 3450.0, "pe": 24.0}}
+        answers = iter([json.dumps({"bull": "TCS at 99 P/E.", "bear": "x"}),
+                        json.dumps({"bull": "TCS at 24 P/E.", "bear": "x"})])
+        out = ask.debate_answer(facts, asker=lambda m: next(answers))
+        self.assertIsNotNone(out)
+        self.assertIn("24 P/E", out)
+
+    def test_debate_off_when_env_not_set(self):
+        os.environ.pop("BOT_AI_COMMENTARY", None)
+        facts = {"symbol": "TCS.NS", "metrics": {"close": 3450.0}}
+        out = ask.debate_answer(facts, asker=lambda m: "{}")
+        self.assertIsNone(out)
+
+    def test_debate_gateway_down_returns_none(self):
+        facts = {"symbol": "TCS.NS", "metrics": {"close": 3450.0}}
+
+        def down(m):
+            raise ConnectionError("gateway down")
+        out = ask.debate_answer(facts, asker=down)
+        self.assertIsNone(out)
 
 
 if __name__ == "__main__":
