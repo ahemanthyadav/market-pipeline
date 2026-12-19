@@ -494,30 +494,36 @@ def cmd_fx(_text: str) -> str:
 
 
 def cmd_openbb(text: str) -> str:
-    """Live US market data via the OpenBB SDK: /openbb price | quote | news | profile.
+    """Live US price via the OpenBB SDK: /openbb <symbol>.
 
-    A name ("apple") is resolved to a US ticker through symbol_lookup, which reads
-    the live TimescaleDB universe; Indian symbols (.NS/.BO) fall back to /stock.
+    Also accepts /openbb <price|quote|news|profile> <symbol> for the full
+    OpenBB subcommands. A name ("apple") is resolved to a US ticker through
+    symbol_lookup, which reads the live TimescaleDB universe (read-only);
+    Indian symbols (.NS/.BO) fall back to /stock.
     """
     parts = (text or "").split()
-    sub = parts[1].lower() if len(parts) > 1 else ""
-    rest = " ".join(parts[2:]).strip() if len(parts) > 2 else ""
-    if not sub:
+    if len(parts) < 2:
         return openbb_cmd.usage()
-    if sub in ("price", "quote", "news", "profile"):
-        if not rest:
-            return openbb_cmd.usage()
-        sym = symbol_lookup(rest)
-        if not sym:
-            return (f"Couldn't resolve <code>{html.escape(rest)}</code> to a symbol. "
-                    f"Try a US ticker like AAPL or a company name, e.g. "
-                    f"<code>/openbb price apple</code>.")
-        if sym.endswith((".NS", ".BO")):
-            return (f"{html.escape(sym)} is an Indian stock — the OpenBB SDK covers "
-                    f"US equities (delayed Nasdaq quotes). Use "
-                    f"<code>/stock {html.escape(sym)}</code> instead.")
-        return getattr(openbb_cmd, sub)(sym)
-    return openbb_cmd.usage()
+    sub = parts[1].lower()
+    SUBCMDS = ("price", "quote", "news", "profile")
+    if len(parts) == 2:
+        # Bare symbol -> price: /openbb AAPL
+        rest, sub = parts[1], "price"
+    elif sub in SUBCMDS:
+        rest = " ".join(parts[2:])
+    else:
+        return openbb_cmd.usage()
+    if not rest:
+        return openbb_cmd.usage()
+    sym = symbol_lookup(rest)
+    if not sym:
+        return (f"Couldn't resolve <code>{html.escape(rest)}</code> to a symbol. "
+                f"Try a US ticker like AAPL, e.g. <code>/openbb AAPL</code>.")
+    if sym.endswith((".NS", ".BO")):
+        return (f"{html.escape(sym)} is an Indian stock — the OpenBB SDK covers "
+                f"US equities (delayed Nasdaq quotes). Use "
+                f"<code>/stock {html.escape(sym)}</code> instead.")
+    return getattr(openbb_cmd, sub)(sym)
 
 
 def cmd_watch(text: str, chat: str = None) -> str:

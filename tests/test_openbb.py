@@ -241,8 +241,7 @@ class CmdRoutingTest(unittest.TestCase):
     def test_unresolved(self):
         self.assertEqual(self.bot.cmd_openbb("/openbb price nosuchsymbol"),
                          "Couldn't resolve <code>nosuchsymbol</code> to a symbol. "
-                         "Try a US ticker like AAPL or a company name, e.g. "
-                         "<code>/openbb price apple</code>.")
+                         "Try a US ticker like AAPL, e.g. <code>/openbb AAPL</code>.")
 
     def test_indian_symbol_falls_back_to_stock(self):
         self.bot.symbol_lookup = lambda text: "RELIANCE.NS"
