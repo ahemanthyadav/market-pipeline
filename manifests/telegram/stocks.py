@@ -2639,6 +2639,7 @@ def alert_valuation(q, now=None):
 
 
 SECTORS_WIDTH = 38      # = PHONE_WIDTH: the widest <pre> line a phone shows unwrapped
+PHONE_WIDTH = 38        # phone-width message column limit (see test_*.py PHONE_WIDTH)
 
 
 def sectors_card(q, text=""):

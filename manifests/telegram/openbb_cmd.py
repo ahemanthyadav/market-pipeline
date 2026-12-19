@@ -81,15 +81,10 @@ def price(symbol: str) -> str:
     if pct is None and change is not None and q.prev_close:
         pct = change / q.prev_close
     return (
-        f"<b>{html.escape(str(q.symbol))}</b> — {html.escape(str(q.name or symbol))}\n"
-        f"exchange {html.escape(str(q.exchange or 'n/a'))} · "
-        f"sector {html.escape(str(q.sector or 'n/a'))}\n"
+        f"<b>{html.escape(str(q.symbol))}</b> — {html.escape(str(q.name or symbol))[:16]}\n"
         f"last {stocks.px(q.last_price)} · change {stocks.px(change) if change is not None else 'n/a'} "
         f"({stocks.pct(pct) if pct is not None else 'n/a'})\n"
-        f"prev close {stocks.px(q.prev_close)} · day "
-        f"{stocks.px(q.open)}/{stocks.px(q.high)}/{stocks.px(q.low)}\n"
-        f"52w {stocks.px(q.year_low)}–{stocks.px(q.year_high)} · "
-        f"market cap {stocks.big(q.market_cap)}"
+        f"52w {stocks.px(q.year_low)}–{stocks.px(q.year_high)} · market cap {stocks.big(q.market_cap)}"
     )
 
 
