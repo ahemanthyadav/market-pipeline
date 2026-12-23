@@ -36,7 +36,7 @@ spec:
         runAsGroup: 1000
       containers:
         - name: listener
-          image: local/telegram-digest:v53
+          image: local/telegram-digest:v54
           imagePullPolicy: Never
           securityContext:
             allowPrivilegeEscalation: false
@@ -66,6 +66,12 @@ spec:
               valueFrom: {secretKeyRef: {name: llm-gateway-key, key: base-url}}
             - name: LLM_API_KEY
               valueFrom: {secretKeyRef: {name: llm-gateway-key, key: api-key}}
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-keys, key: public-key}}
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: langfuse-keys, key: secret-key}}
+            - name: LANGFUSE_BASE_URL
+              value: https://us.cloud.langfuse.com
             - name: STT_URL                   # voice notes -> text (voice.py); from voice-config ConfigMap
               valueFrom:
                 configMapKeyRef:
