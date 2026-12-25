@@ -199,7 +199,7 @@ def _help_text() -> str:
         "<b>System &amp; Pipeline</b>\n"
         "/status — pipeline heartbeat freshness\n"
         "/fii — latest FII/DII net + 5-session FII trend\n"
-        "/kronos — Kronos model direction read (demo; minipc:8081)\n"
+        "/kronos [symbol] — Kronos ONNX direction read from live bars (default ^GSPC)\n"
         "/vix — VIX + India VIX\n"
         "/nifty · /sensex · /gold — close, day, YTD, 52w range, trend\n"
         "/fii — latest FII/DII net + 5-session FII trend\n\n"
@@ -444,27 +444,127 @@ def _logits_readable(logits) -> str:
 
 
 def _kronos_demo_input() -> dict:
-    """Synthesize a demo Kronos input (s1_ids, s2_ids, stamp).
-
-    Kronos predicts from two time-scale token streams plus timestamp features.
-    This stands in for a real market-data feed until one is wired in.
-    Uses seq_len=128 to match the ONNX model's rotary-attention requirement.
-    """
+    """Fallback Kronos input when no DB bars are available (seq_len=128)."""
     return {
         "s1_ids": [[1] * 128],
         "s2_ids": [[2] * 128],
-        "stamp": [[[0.1, 0.2, 0.3, 0.4, 0.5]] * 128],
+        "stamp": [[[0.0, 0.0, 1.0, 1.0, 1.0]] * 128],
     }
 
 
-def cmd_kronos(_text: str) -> str:
-    """Kronos model direction read (demo).
+def _kronos_bars_to_input(bars) -> dict:
+    """Encode a chronological sequence of (ts, open, high, low, close) daily bars
+    into Kronos ONNX inputs: s1_ids [1, 128], s2_ids [1, 128], stamp [1, 128, 5].
 
-    POSTs a demo input to the Kronos /predict endpoint on minipc:8081 and
-    reports s1_logits / s2_logits as readable text with a trend direction.
-    Override the endpoint with the KRONOS_URL env var.
+    s1_ids quantizes daily close returns into vocab 0..1023 (centered at 512);
+    s2_ids quantizes intraday (high-low)/close range into vocab 0..1023;
+    stamp carries [0.0, 0.0, weekday, day, month] per bar.
     """
-    payload = _kronos_demo_input()
+    seq_len = 128
+    clean = []
+    for row in bars:
+        ts, o, h, l, c = row[0], row[1], row[2], row[3], row[4]
+        if c is None or float(c) <= 0:
+            continue
+        cf = float(c)
+        hf = float(h) if h is not None else cf
+        lf = float(l) if l is not None else cf
+        clean.append((ts, cf, hf, lf))
+    if not clean:
+        return _kronos_demo_input()
+    # Keep the newest 128 bars; pad-left with the oldest bar if shorter.
+    clean = clean[-seq_len:]
+    if len(clean) < seq_len:
+        clean = [clean[0]] * (seq_len - len(clean)) + clean
+
+    s1, s2, stamps = [], [], []
+    prev_c = clean[0][1]
+    for ts, c, h, l in clean:
+        ret = (c / prev_c - 1.0) if prev_c > 0 else 0.0
+        prev_c = c
+        # Map [-10%, +10%] daily return into 0..1023 (512 = flat)
+        tok1 = max(0, min(1023, int(round((ret / 0.10) * 511.5 + 511.5))))
+        rng = max(0.0, (h - l) / c) if c > 0 else 0.0
+        # Map [0%, 15%] intraday range into 0..1023
+        tok2 = max(0, min(1023, int(round(min(rng / 0.15, 1.0) * 1023))))
+        if hasattr(ts, "weekday"):
+            wd, dy, mo = float(ts.weekday()), float(ts.day), float(ts.month)
+        else:
+            wd, dy, mo = 0.0, 1.0, 1.0
+        s1.append(tok1)
+        s2.append(tok2)
+        stamps.append([0.0, 0.0, wd, dy, mo])
+    return {"s1_ids": [s1], "s2_ids": [s2], "stamp": [stamps]}
+
+
+def _kronos_last_step_summary(logits) -> str:
+    """Summarize the final time-step logits (next-candle distribution)."""
+    step = logits
+    if isinstance(step, (list, tuple)) and step and isinstance(step[0], (list, tuple)):
+        step = step[0]
+    if isinstance(step, (list, tuple)) and step and isinstance(step[-1], (list, tuple)):
+        step = step[-1]
+    vals = _flatten_logits(step)
+    if not vals:
+        return "no logits in response"
+    half = len(vals) // 2
+    if half > 0:
+        low_mean = sum(vals[:half]) / half
+        high_mean = sum(vals[half:]) / (len(vals) - half)
+        bias = high_mean - low_mean
+        direction = "bullish" if bias > 0.02 else ("bearish" if bias < -0.02 else "neutral")
+        return f"{direction} (bias {bias:+.3f} · range [{min(vals):+.2f}, {max(vals):+.2f}])"
+    return _logits_readable(vals)
+
+
+def _fetch_kronos_bars(symbol: str):
+    """Fetch up to 128 daily bars (oldest→newest) from stock_prices or index_prices."""
+    if symbol.startswith("^"):
+        rows = query(
+            "SELECT ts, open, high, low, close FROM index_prices "
+            "WHERE ticker = %s AND ts >= now() - interval '260 days' "
+            "ORDER BY ts DESC LIMIT 128",
+            (symbol,),
+        )
+    else:
+        rows = query(
+            "SELECT ts, open, high, low, COALESCE(adj_close, close) FROM stock_prices "
+            "WHERE symbol = %s AND ts >= now() - interval '260 days' "
+            "ORDER BY ts DESC LIMIT 128",
+            (symbol,),
+        )
+        if not rows:
+            rows = query(
+                "SELECT ts, open, high, low, close FROM index_prices "
+                "WHERE ticker = %s AND ts >= now() - interval '260 days' "
+                "ORDER BY ts DESC LIMIT 128",
+                (symbol,),
+            )
+    return list(reversed(rows)) if rows else []
+
+
+def cmd_kronos(text: str) -> str:
+    """Kronos ONNX direction read from live TimescaleDB daily bars.
+
+    Usage: /kronos [symbol]  (default: ^GSPC).
+    Reads the last 128 daily bars from TimescaleDB (bounded 260d window),
+    encodes returns/range/date stamps, POSTs to KRONOS_URL (minipc:8081),
+    and reports the next-bar logit bias.
+    """
+    arg = _arg(text)
+    if arg:
+        sym = symbol_lookup(arg) or arg.upper()
+    else:
+        sym = "^GSPC"
+
+    bars = []
+    try:
+        bars = _fetch_kronos_bars(sym)
+    except Exception as exc:  # noqa: BLE001 — degrade gracefully
+        print(f"WARN kronos DB fetch failed for {sym}: {exc}", flush=True)
+
+    live = bool(bars)
+    payload = _kronos_bars_to_input(bars) if live else _kronos_demo_input()
     try:
         r = requests.post(KRONOS_URL, json=payload, timeout=30)
         r.raise_for_status()
@@ -476,13 +576,22 @@ def cmd_kronos(_text: str) -> str:
         return "Kronos returned an unexpected response (not a JSON object)."
     s1 = data.get("s1_logits")
     s2 = data.get("s2_logits")
-    lines = ["<b>Kronos</b> — market direction (demo input)"]
-    lines.append(f"s1: {_logits_readable(s1)}")
-    lines.append(f"s2: {_logits_readable(s2)}")
-    lines.append("")
-    lines.append("<i>Demo: s1_ids/s2_ids/stamp are synthesized. Wire live market "
-                 "data into the input for a real forecast.</i>")
-    return "\n".join(lines)
+    if live:
+        last_ts, _, _, _, last_close = bars[-1]
+        when = last_ts.strftime("%d %b") if hasattr(last_ts, "strftime") else str(last_ts)[:10]
+        header = (f"<b>Kronos</b> — <b>{html.escape(sym)}</b> "
+                  f"({len(bars)}d bars · last {stocks.px(last_close)} on {when})")
+        note = "<i>Experimental ONNX next-bar logit read (not advice).</i>"
+    else:
+        header = f"<b>Kronos</b> — {html.escape(sym)} (fallback demo input — no DB bars)"
+        note = "<i>No stored bars found; used synthetic demo input.</i>"
+    return "\n".join([
+        header,
+        f"s1 (return): {_kronos_last_step_summary(s1)}",
+        f"s2 (range):  {_kronos_last_step_summary(s2)}",
+        "",
+        note,
+    ])
 
 
 def cmd_world(text: str) -> str:
@@ -946,7 +1055,7 @@ MENU = [
     ("sensex", "Sensex"),
     ("gold", "Gold futures"),
     ("fii", "FII/DII net flows"),
-    ("kronos", "Kronos model direction read (demo)"),
+    ("kronos", "Kronos ONNX direction read — /kronos [symbol]"),
     ("help", "All commands"),
     ("route", "Natural-language → command: /route tcs price"),
     ("watch", "Your watchlist + holdings P&L (add / rm)"),

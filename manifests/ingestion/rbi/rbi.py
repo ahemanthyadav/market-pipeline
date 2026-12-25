@@ -165,6 +165,11 @@ def main() -> int:
         conn = connect()
         written = write_rows(conn)
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(written)
+    except Exception:
+        pass
     print(f"RBI-OK rows={written} policy={len(policy)} gs={len(gs)} "
           f"tbills={len(tb)} gs_date={gs_ts:%Y-%m-%d}", flush=True)
     return 0

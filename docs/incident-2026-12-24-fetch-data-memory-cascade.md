@@ -178,21 +178,21 @@ give it limits (e.g. 128Mi request / 384Mi limit) and pin it off the Pis.
 
 ### 8.4 Fixes
 
-| # | Fix | State (2026-12-24) | Where |
+| # | Fix | State (2026-12-25) | Where |
 |---|---|---|---|
-| F1 | `fetch_data.py` v2: stdlib Nasdaq client, no OpenBB/pandas. Live fetch-only test: 10/10 tickers, 50 closed bars, **22 MB peak, 2.3 s** | ✅ code + tests (`tests/test_fetch_data.py`, 10) | `manifests/ingestion/fetch_data.py` |
-| F2 | `fetch-data` CronJob: 64Mi/128Mi, `backoffLimit: 1`, deadline 600 s, `FETCH_DAYS=7` | ✅ manifest | `manifests/ingestion/fetch-data/cronjob.yaml` |
-| F3 | `factors-fetcher` weekly (`0 11 * * 1`) instead of the 2nd of the month | ✅ manifest + schedule tables in 4 docs | `manifests/ingestion/factors/cronjob.yaml` |
-| F4 | `stock-fundamentals`: limit 1Gi → 640Mi, `restartPolicy: Never`, `backoffLimit: 2` (fresh pods resume from the cursor). 640Mi is an estimate; peak not measured | ✅ manifest | `manifests/stock-screener/cronjobs.yaml` |
-| F5 | Heartbeat v7: fundamentals freshness from `job_runs`; new feeds `headline_embeddings` (48 h), `factor_returns` (1920 h), `prediction_outcomes` (`resolved_at`, 48 h); sweep `running` rows older than 12 h to `fail`. Queries verified read-only on the live DB (they flag fundamentals 302 h, embeddings 139 h, factors 2068 h; 8 rows to close) | ✅ code + tests (`tests/test_health.py`, 3 → 8) | `manifests/health/pipeline-health.py` |
-| F6 | Kubelet memory protection on pi1/pi2/pi3 (§5.3) — stops any future oversized pod from freezing a node | 🔲 needs owner go-ahead; one agent at a time, pi2 last | node config |
+| F1 | `fetch_data.py` replaced / deleted per §5(b) (`28a0b84`) | ✅ deleted in repo + live cluster | `28a0b84` |
+| F2 | `fetch-data` CronJob deleted per §5(b) | ✅ deleted live (`kubectl delete cronjob fetch-data`) | cluster |
+| F3 | `factors-fetcher` weekly (`0 11 * * 1`) instead of the 2nd of the month | ✅ live (`light:v3`, canary wrote 7,733 rows) | `manifests/ingestion/factors/cronjob.yaml` |
+| F4 | `stock-fundamentals`: limit 1Gi → 640Mi, `restartPolicy: Never`, `backoffLimit: 2` | ✅ live (`data:v18`) | `manifests/stock-screener/cronjobs.yaml` |
+| F5 | Heartbeat v7: fundamentals from `job_runs`; new feeds `headline_embeddings`, `factor_returns`, `prediction_outcomes`; sweep `running` rows >12 h | ✅ live (`light:v3`, canary `HEALTH-OK fresh=16/19`, closed 8 abandoned rows) | `manifests/health/pipeline-health.py` |
+| F6 | Kubelet memory protection on pi1/pi2/pi3 (§5.3) | ✅ verified live on `pi1`, `pi2`, `pi3` (`/etc/rancher/k3s/config.yaml`) | node config |
 | F7 | `velero/minio`: remove, or limits + pin off the Pis (§8.3) | 🔲 owner decision | cluster |
-| F8 | Suspend `fetch-data` until F1/F2 are deployed | 🔲 needs owner go-ahead | cluster |
-| F9 | Deploy: build `local/marketdata-data` (F1) and `local/marketdata-light` (F5) on the TX2 with new tags, bump **every** manifest referencing them, distribute tarballs to pi1/pi2/pi3, apply F2–F5, one test run each (`--from=cronjob/...`) | 🔲 needs owner go-ahead (`/rebuild` cycle) | AGENTS.md rule 6 |
-| F10 | Fresh DB backup: manual `pg-backup` once pi3 is stable | 🔲 needs owner go-ahead | cluster |
-| F11 | `prediction-tracker`: backfill a missed snapshot day instead of only the latest run date | 🔲 design follow-up | `manifests/stock-screener/scripts/predictions.py` (~L92) |
-| F12 | Return a row count from `run_main` scripts so `rows_written` means something | 🔲 follow-up | `manifests/_common/mdjob.py` |
-| F13 | Image drift: live `stock-fundamentals` runs `marketdata-data:v15`, manifests say v17; live `fetch-data` schedule 22:00 vs manifest 22:45 | 🔲 resolved by F9's re-apply | — |
+| F8 | Suspend / delete `fetch-data` | ✅ deleted live | cluster |
+| F9 | Deploy `local/marketdata-data:v18` + `local/marketdata-light:v3` on TX2 → `pi1`/`pi2`/`pi3` (+ `tx2` light) + canaries | ✅ live & canaried (`fx-fetcher`, `fiidii-fetcher`, `prediction-tracker`, `factors-fetcher`, `pipeline-health`) | AGENTS.md rule 6 |
+| F10 | Fresh DB backup | ✅ recovered (`marketdata-2026-12-25.dump`, 612 MB + `.sha256` on workstation) | cluster |
+| F11 | `prediction-tracker`: backfill missed snapshot days (last 7d) | ✅ implemented + live (`data:v18`, canary wrote 3,882 snapshots) | `manifests/stock-screener/scripts/predictions.py` |
+| F12 | Return/report `rows_written` from `run_main` scripts | ✅ implemented (`mdjob.set_rows_written` + tuple return) + live (`fiidii` 2, `fx` 10, `factors` 7,733) | `manifests/_common/mdjob.py` |
+| F13 | Image drift (`v14`/`v15` live vs `v17` manifests) | ✅ resolved — all 23 data CronJobs live on `v18`, all 11 light CronJobs on `v3`, 9 OpenBB on `openbb:v2` | — |
 
 Gates run 2026-12-24: the new/changed tests pass; `ruff` (fatal set) clean on changed files. `tests/run-all.sh` and
 `workloads.py --check` fail on **pre-existing, unrelated** working-tree changes by another session (missing

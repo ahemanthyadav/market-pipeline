@@ -28,7 +28,7 @@ flowchart LR
 
     subgraph K8S["k3s cluster · market-data namespace · Tailscale-only perimeter"]
         direction TB
-        JOBS[("48 CronJobs + 2 Deployments<br/>fetchers · scorers · screener · telegram")]
+        JOBS[("47 CronJobs + 2 Deployments<br/>fetchers · scorers · screener · telegram")]
         TSDB[("TimescaleDB 2.30.1-pg16<br/>single instance · TX2 sda4 SSD")]
         GRAF["Grafana 12<br/>pi3 · 6 dashboards · 3 alert rules"]
         TGB[("Telegram<br/>digest CronJob + two-way listener<br/>pinned pi1")]
@@ -365,13 +365,13 @@ flowchart LR
 
 | Image | Node(s) | Used by |
 |-------|---------|---------|
-| `local/marketdata-light:v2` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health, etc. |
+| `local/marketdata-light:v3` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health, etc. |
 | `local/marketdata-data:v14`–`v15` (`v17` in manifests) | pi1/pi2/pi3 (+ tarball on TX2) | floating arm64 CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, screener chain, fundamentals, metrics, report, valuation, ta-compute, ml1/ml3, sdmx/edgar) |
 | `local/marketdata-openbb:v2` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) |
 | `local/marketdata-ml:v2` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
 | `local/marketview:v17` | pi1 | marketview web app (`/ideas` + Kronos overlay) |
-| `local/telegram-digest:v55` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`/openbb` + `/kronos`) |
+| `local/telegram-digest:v56` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`/openbb` + `/kronos`) |
 | `timescale/timescaledb:2.30.1-pg16` | TX2 | TimescaleDB StatefulSet |
 | `grafana/grafana:12.2.0` | minipc | Grafana (11 provisioned dashboards) |
 
@@ -383,7 +383,7 @@ All images: `imagePullPolicy: Never` → a missing tarball is immediately visibl
 
 | From → To | TimescaleDB | Grafana | Telegram | LLM gateway | External feed | k8s API |
 |-----------|-------------|---------|----------|-------------|---------------|---------|
-| **Fetchers** (48 CronJobs) | WRITE (DELETE+INSERT own rows) | — | — | — | READ (pull) | schedule only |
+| **Fetchers** (47 CronJobs) | WRITE (DELETE+INSERT own rows) | — | — | — | READ (pull) | schedule only |
 | **ta-compute** | READ prices → WRITE indicators | — | — | — | — | — |
 | **sentiment-scorer** | READ headlines → WRITE sentiment | — | — | — | — | TX2-only |
 | **headline-ner** | READ headlines → WRITE entities/events | — | — | — | — | TX2-only |

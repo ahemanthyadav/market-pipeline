@@ -117,6 +117,11 @@ def main() -> int:
         print("ERROR: zero symbols fetched", flush=True)
         return 1
     written = write(fx_rows, px_rows)
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(written)
+    except Exception:
+        pass
     print(f"wrote {written} rows (fx_rates + intraday_prices)", flush=True)
     return 0
 
