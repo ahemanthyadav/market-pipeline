@@ -1,10 +1,10 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-12-25** (48 CronJobs checked by `ops-tools/workloads.py --check`; 9 non-duplicate
+> **Reconciled with `manifests/` 2026-12-25** (47 CronJobs checked by `ops-tools/workloads.py --check`; 9 non-duplicate
 > OpenBB CronJobs live on `minipc` via dedicated `amd64` `local/marketdata-openbb:v2` — all 9/9 live canaries passed;
-> `openbb==5.0.0` removed from Pi `marketdata-data`; `fetch-data` suspended live pending the 12-24 incident F1–F5/F9 rollout;
+> `openbb==5.0.0` removed from Pi `marketdata-data`; `fetch-data` deleted per the 12-24 incident;
 > see `incident-2026-12-24-fetch-data-memory-cascade.md`).
-> **Last fully healthy cluster check: 2026-12-14** — 5 k3s nodes Ready (1 control plane minipc + 4 workers pi1/pi2/pi3/tx2). Orins run voice-services standalone (no k3s), DOWN since 2026-11-27 power cut, 48 CronJobs live and **none
+> **Last fully healthy cluster check: 2026-12-14** — 5 k3s nodes Ready (1 control plane minipc + 4 workers pi1/pi2/pi3/tx2). Orins run voice-services standalone (no k3s), DOWN since 2026-11-27 power cut, 47 CronJobs live and **none
 > suspended**, TimescaleDB/Grafana/Telegram-bot/marketview/llm-gateway all Running, `pipeline_heartbeat` 16/16 feeds
 > `fresh`, all jobs started in the last 26 h `Succeeded` (0 failures; `nse-fundamentals` running). The TX2 fixed-config checks were not re-run. An apparent SSH auth failure that
 > day was a wrong user (`ahytx2-desktop` is the hostname; the user is `ahytx2`), and the disk was checked later (eMMC 60%, SSD 16%).
@@ -349,7 +349,6 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | accuracy-check | 30 12 * * 0 | local/marketdata-data:v17 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
 | research-watcher | 0 13 * * 1 | local/marketdata-light:v2 | research_items (ADR 0031: weekly paper collector — JF/JFE peer-reviewed feeds + NBER + arXiv; venue-tier + keyword scoring; append-only, never edits the curated Strategy Lab tiers) |
 | yfinance-fetcher | 30 22 * * * | local/marketdata-data:v17 (commits per calendar year) | index_prices (29 tickers — `^RUI` Russell 1000 added 2026-10-10; **history from 1985** backfilled 2026-10-10 for all 38 index tickers: 292,387 rows, 299 chunks — 262 weekly for 2021-10 → 2026-10 plus one-year chunks for everything created since `set_chunk_time_interval('index_prices', '365 days')`; see `yfinance/backfill-job.yaml`) |
-| fetch-data | 45 22 * * * | local/marketdata-data:v17 | index_prices (US equities via direct stdlib Nasdaq quote API — fetch_data.py v2, ~22 MB RAM, no OpenBB; default AAPL/MSFT/NVDA/AMZN/GOOGL/TSLA/META/BRK.B/AVGO/TSM; global indices, FX and futures stay on yfinance-fetcher) |
 | fx-fetcher | 0 23 * * * | local/marketdata-data:v17 | fx_rates (10 pairs) |
 | yields-fetcher | 15 23 * * * | local/marketdata-data:v17 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v17 | interest_rates DFF + bond_yields DGS2/10/30 |
@@ -844,7 +843,7 @@ kubectl get nodes
 
 # 2. CronJob schedules present?
 kubectl get cronjobs -n market-data
-# Should show 48 CronJobs: nse-fetcher, fiidii-fetcher, yfinance-fetcher, … nse-fundamentals,
+# Should show 47 CronJobs: nse-fetcher, fiidii-fetcher, yfinance-fetcher, … nse-fundamentals,
 # fx-fetcher, yields-fetcher, rates-fetcher, news-fetcher, sentiment-scorer,
 # ta-compute, pg-backup, pipeline-health, intraday-fetcher, fdi-watch,
 # universe-refresh, stock-prices, stock-fundamentals, stock-metrics,
@@ -1226,7 +1225,7 @@ throwaway `rancher/k3s:v1.36.4-k3s1` container on the workstation — Docker `--
 so it could not touch the real cluster), fixed container address, `server --disable traefik --disable-agent
 --node-ip/--advertise-address/--bind-address/--tls-san <container address>`. Timings: sha256 check + extract < 1 s,
 copy-in + start to a serving API **2 s**. `kubectl get nodes` listed all 7 nodes; `market-data` held the same object
-counts as live (48 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); the restored server CA
+counts as live (47 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); the restored server CA
 fingerprint equals the live cluster's, so agents would trust it. Not covered: agents reconnecting (needs the real
 address) and a k3s install from scratch on new hardware. Two false starts worth knowing: k3s exits on a network with
 no default route unless the addresses are given explicitly, and step 4b above.

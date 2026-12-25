@@ -1,5 +1,5 @@
 # Daily CFTC Commitments of Traders (OpenBB cftc provider, no API key).
-# Runs 23:35 PT, after the yfinance/fetch-data batch.
+# Runs 23:35 PT, after the yfinance batch.
 # Image is amd64 node-local (Never pull, pinned to minipc — OpenBB SDK ~850 MiB RSS).
 apiVersion: batch/v1
 kind: CronJob

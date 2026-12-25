@@ -1,7 +1,7 @@
 # Market Data Pipeline — System Architecture
 
 > **Status:** live in production on the home k3s cluster. Reconciled with `manifests/` **2026-12-25**
-> (48 CronJobs in `manifests/`; `ops-tools/workloads.py --check` keeps the tables honest).
+> (47 CronJobs in `manifests/`; `ops-tools/workloads.py --check` keeps the tables honest).
 > **Live state (2026-12-25):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers;
 > Orins run voice-services standalone, no k3s). `grafana` and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v2`,
 > amd64) are pinned to `minipc`; `telegram-bot` (`v55`) and `marketview` (`v17`) run on `pi1`; `timescaledb-0` and
@@ -85,7 +85,7 @@ flowchart LR
     end
 
     subgraph K8S["k3s cluster · namespace market-data · Tailscale-only perimeter"]
-        JOBS["48 CronJobs + 2 Deployments<br/>(fetchers · scorers · screener chain · telegram)"]
+        JOBS["47 CronJobs + 2 Deployments<br/>(fetchers · scorers · screener chain · telegram)"]
         TSDB[("TimescaleDB 2.30.1-pg16<br/>single instance · TX2 sda4 SSD")]
         GRAF["Grafana 12 (pi3)<br/>6 dashboards · 3 alert rules"]
         TGB["Telegram digest CronJob +<br/>two-way listener Deployment (pi1)"]
@@ -273,7 +273,7 @@ whole DB via `pg_dump`.*
 |---|---|---|
 | Orchestration | k3s (server v1.37.2+k3s1 on minipc/N100; TX2 agent pinned v1.35.3+k3s1) | Whole cluster |
 | DNS | Pi-hole v6.4.3 + unbound | pi0 |
-| Scheduling | k3s CronJobs (48 live); no workflow engine by design (worker RAM) | Pi workers / TX2 |
+| Scheduling | k3s CronJobs (47 live); no workflow engine by design (worker RAM) | Pi workers / TX2 |
 | Storage | TimescaleDB 2.30.1-pg16 (Postgres 16.15) | TX2, sda4 SSD |
 | Ingestion | Python 3.12-slim images: `yfinance`, `pandas`, `psycopg[binary]`, `feedparser`, `fredapi` | Pi workers |
 | Sentiment/NLP | FinBERT on CPU (TX2 inference needs no GPU at this volume) | TX2 only |
