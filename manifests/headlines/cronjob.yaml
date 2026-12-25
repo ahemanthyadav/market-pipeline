@@ -39,7 +39,7 @@ spec:
               effect: NoSchedule
           containers:
             - name: ner
-              image: local/marketdata-light:v2
+              image: local/marketdata-light:v3
               imagePullPolicy: Never
               command: ["python", "headline_ner.py"]
               env:

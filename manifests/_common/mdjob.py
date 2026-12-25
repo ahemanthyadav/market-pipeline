@@ -119,6 +119,22 @@ def job_run(job_name):
     _finish(job_name, started, run.rows, "ok", None)
 
 
+_last_rows_written = 0
+
+
+def set_rows_written(count):
+    """Record how many rows a run_main() script wrote (F12).
+
+    Safe to call from inside main(); run_main() resets the counter before each
+    call and persists the value into job_runs.rows_written on exit.
+    """
+    global _last_rows_written
+    try:
+        _last_rows_written = max(0, int(count))
+    except (TypeError, ValueError):
+        _last_rows_written = 0
+
+
 def run_main(job_name, main):
     """Entry-point wrapper for scripts that keep their own write logic (per-job heartbeat v2):
 
@@ -127,26 +143,36 @@ def run_main(job_name, main):
             sys.exit(run_main("fx-fetcher", main))
 
     Records one job_runs row per execution — 'ok' when main() returns 0/None, 'fail' on a non-zero
-    return or an exception — and returns main()'s own value unchanged. rows_written stays 0: these
-    scripts do not report a count. JOB_NAME in the environment overrides the name (one-off backfill
-    Jobs that reuse a script). Bookkeeping failures never fail the job.
+    return or an exception — and returns the exit code unchanged. Scripts report real row counts
+    either by calling set_rows_written(n) or returning (rc, rows) (F12). JOB_NAME in the
+    environment overrides the name (one-off backfill Jobs that reuse a script). Bookkeeping
+    failures never fail the job.
     """
+    global _last_rows_written
+    _last_rows_written = 0
     job_name = os.environ.get("JOB_NAME") or job_name
     started = datetime.now(timezone.utc)
     _log(job_name, started, "INSERT INTO job_runs (job_name, started_at, status) "
          "VALUES (%s, %s, 'running') ON CONFLICT DO NOTHING", (job_name, started))
     try:
-        rc = main()
+        res = main()
     except SystemExit as exc:
         code = exc.code
         bad = code not in (0, None)
-        _finish(job_name, started, 0, "fail" if bad else "ok", f"exit {code}"[:2000] if bad else None)
+        _finish(job_name, started, _last_rows_written, "fail" if bad else "ok",
+                f"exit {code}"[:2000] if bad else None)
         raise
     except BaseException as exc:
-        _finish(job_name, started, 0, "fail",
+        _finish(job_name, started, _last_rows_written, "fail",
                 "".join(traceback.format_exception_only(type(exc), exc)).strip()[:2000])
         raise
-    _finish(job_name, started, 0, "fail" if rc else "ok", f"exit code {rc}" if rc else None)
+    if isinstance(res, tuple) and len(res) == 2:
+        rc, rows = res
+        set_rows_written(rows)
+    else:
+        rc = res
+    _finish(job_name, started, _last_rows_written, "fail" if rc else "ok",
+            f"exit code {rc}" if rc else None)
     return rc
 
 

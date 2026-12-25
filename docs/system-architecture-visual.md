@@ -365,13 +365,13 @@ flowchart LR
 
 | Image | Node(s) | Used by |
 |-------|---------|---------|
-| `local/marketdata-light:v2` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health, etc. |
+| `local/marketdata-light:v3` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health, etc. |
 | `local/marketdata-data:v14`–`v15` (`v17` in manifests) | pi1/pi2/pi3 (+ tarball on TX2) | floating arm64 CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, screener chain, fundamentals, metrics, report, valuation, ta-compute, ml1/ml3, sdmx/edgar) |
 | `local/marketdata-openbb:v2` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) |
 | `local/marketdata-ml:v2` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
 | `local/marketview:v17` | pi1 | marketview web app (`/ideas` + Kronos overlay) |
-| `local/telegram-digest:v55` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`/openbb` + `/kronos`) |
+| `local/telegram-digest:v56` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`/openbb` + `/kronos`) |
 | `timescale/timescaledb:2.30.1-pg16` | TX2 | TimescaleDB StatefulSet |
 | `grafana/grafana:12.2.0` | minipc | Grafana (11 provisioned dashboards) |
 

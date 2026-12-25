@@ -115,7 +115,8 @@ Commands: `/health` · `/db <sql>` · `/eda <file>` · `/rebuild <fetcher>` (ful
 Agents (`.opencode/agents/`): `data-analyst`, `ops`, `reviewer`, `incident`,
 `security-auditor`, `pipeline-dev`. Maintenance skills to load instead of
 re-deriving: `canary-validate`, `cluster-mutation`, `backfill-resume`,
-`commit-and-changelog`, `adr`.
+`commit-and-changelog`, `adr`, `herdr`, `pr-review`, `refactor-safely`,
+`data-quality`, `sql-conventions`, `test-writing`, `debugging`.
 
 ## Docs discipline
 

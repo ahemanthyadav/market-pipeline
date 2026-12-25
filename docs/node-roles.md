@@ -333,7 +333,7 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
   pi0 up (not a k3s node).
   Versions: server k3s-cp v1.37.2+k3s1; agents pi1/pi2/pi3 v1.37.2; tx2 pinned v1.35.3+k3s1 (cgroup v1).
 - **CronJobs (47 CronJobs in `manifests/`):** 45 live in cluster — 36 core + **9 OpenBB CronJobs live on `minipc`** (`local/marketdata-openbb:v2`, 9/9 live canaries passed 2026-12-25); `sdmx-fetcher` + `edgar-fetcher` staged in `v17` manifests.
-- **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (`grafana/grafana:12.2.0`, minipc), `telegram-bot` (`local/telegram-digest:v55`, pi1), `marketview` (`local/marketview:v17`, pi1),
+- **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (`grafana/grafana:12.2.0`, minipc), `telegram-bot` (`local/telegram-digest:v56`, pi1), `marketview` (`local/marketview:v17`, pi1),
   `llm-gateway` (tx2, ns `llm`), `alertmanager` (pi3, ns `llm`), `llm-prometheus` (pi3, ns `llm`).
 - **Open incident:** 2026-12-24 Pi memory cascade (no DB dump since 12-19, news chain stale since 12-20; `fetch-data` deleted — see incident doc §4b/§5; remaining fixes F6–F10 need owner go-ahead — `incident-2026-12-24-fetch-data-memory-cascade.md`).
 

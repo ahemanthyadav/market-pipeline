@@ -25,7 +25,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fetcher
-              image: local/marketdata-data:v17
+              image: local/marketdata-data:v18
               imagePullPolicy: Never
               command: ["python", "sdmx/sdmx-fetcher.py"]
               env:

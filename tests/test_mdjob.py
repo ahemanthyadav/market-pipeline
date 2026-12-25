@@ -223,6 +223,21 @@ class RunMain(unittest.TestCase):
             del os.environ["JOB_NAME"]
         self.assertEqual(self.calls[0][0], "stock-prices-backfill")
 
+    def test_set_rows_written_persists_count_and_resets(self):
+        def writer():
+            mdjob.set_rows_written(42)
+            return 0
+        self.assertEqual(mdjob.run_main("fx-fetcher", writer), 0)
+        self.assertEqual(self.calls[-1][2][0], 42)
+        # Next run resets to 0 if script doesn't call set_rows_written
+        self.assertEqual(mdjob.run_main("fx-fetcher", lambda: 0), 0)
+        self.assertEqual(self.calls[-1][2][0], 0)
+
+    def test_tuple_return_records_rows_and_returns_rc(self):
+        self.assertEqual(mdjob.run_main("fx-fetcher", lambda: (0, 17)), 0)
+        self.assertEqual(self.calls[-1][2][0], 17)
+        self.assertEqual(self.status(), ("ok", None))
+
 
 class ProviderHealth(unittest.TestCase):
     """record_provider_health: inserts into provider_health, fire-and-forget."""

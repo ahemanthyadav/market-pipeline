@@ -3,7 +3,7 @@
 > **Purpose:** everything about the Marketfredbot Telegram channel — how the
 > deployed digest + alert pipeline is wired, how to operate and change it, and
 > the tiered menu of two-way/next-step upgrades with their real constraints.
-> **Live 2026-12-25 (v55):** Deployment (`telegram-bot`) and both CronJobs (`telegram-digest`, `telegram-alerts`) run `local/telegram-digest:v55` on `pi1`. Additions since `v47`:
+> **Live 2026-12-25 (v56):** Deployment (`telegram-bot`) and both CronJobs (`telegram-digest`, `telegram-alerts`) run `local/telegram-digest:v56` on `pi1`. Additions since `v47`:
 > - **`/openbb`** (`manifests/telegram/openbb_cmd.py`, `openbb==5.0.0`): delayed US quotes, prices, news, and profiles (`/openbb <symbol>` or `/openbb <price|quote|news|profile> <symbol>`), formatted ≤ 38 chars (`PHONE_WIDTH`); Indian tickers redirect to `/stock`.
 > - **`/kronos`** (`bot.py` `cmd_kronos`, env `KRONOS_URL` from Secret `telegram-bot` key `kronos-url` → `minipc:8081/predict`): POSTs `seq_len=128` input (shape/stamp fixes in v52–v54) and reports `s1_logits`/`s2_logits` direction; currently uses synthesized demo input pending live market-bar wiring.
 > - **Valuation cross-method reconciliation** (`stocks.py` `valuation_text`): renders outlier flags (`⚠️`) alongside the 15-method intrinsic panel.
@@ -56,8 +56,8 @@
 > uid 1000, and a no-send validation job built the digest from the live DB
 > (`DIGEST-BUILD-OK 873 chars`). First scheduled v24 digest/alerts: 2026-10-27 cycle.
 > Commands still unverified from the phone since v8 — see pending-tasks.
-> **Last live-verified: 2026-12-25 (v55):** Deployment + CronJobs on `local/telegram-digest:v55` — multi-user, ADR 0012;
-> bot Running on pi1; `/openbb` + `/kronos` wired; `telegram-alerts` + `telegram-digest` on `v55`.
+> **Last live-verified: 2026-12-25 (v56):** Deployment + CronJobs on `local/telegram-digest:v56` — multi-user, ADR 0012;
+> bot Running on pi1; `/openbb` + `/kronos` wired; `telegram-alerts` + `telegram-digest` on `v56`.
 > All text commands verified from phone: /stock, /valuation, /multibagger, /sectors, /top, /route, /ask, /world, /index, /sp500, /scorecard, /regime, /track, /watch, /digest, /status, /vix, /nifty, /sensex, /gold, /fii, /fx, /scores, /calibration, /methods, /fx, /macro, /digest.
 > **v2 verification:** (digest live-fire-delivered; alert chain
 > validated end-to-end with a real FII firing; two-way listener deployed and

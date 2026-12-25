@@ -203,6 +203,70 @@ class PredictionRebase(unittest.TestCase):
         self.assertEqual(len(cur.sql), 1)
 
 
+class PredictionMissedDayBackfill(unittest.TestCase):
+    """F11: snapshot() backfills missed days in the last 7 days as well as latest."""
+
+    def test_snapshot_backfills_missed_day_alongside_latest(self):
+        d1 = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        d2 = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        deleted, inserted = [], []
+
+        class FakeCur:
+            def __init__(self):
+                self._res = []
+                self._one = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def execute(self, sql, params=()):
+                s = " ".join(sql.split())
+                if s.startswith("SELECT max(ts)"):
+                    self._one = (d2,)
+                elif s.startswith("SELECT DISTINCT s.ts"):
+                    self._res = [(d1,)] if params == ("screener_rank",) else []
+                elif s.startswith("SELECT s.symbol"):
+                    self._res = [("AAPL", "SP500", 1.0, 80.0, 200.0)]
+                elif s.startswith("SELECT v.symbol"):
+                    self._res = [("AAPL", "SP500", 15.0, 230.0, 200.0)]
+                elif s.startswith("DELETE FROM prediction_snapshots"):
+                    deleted.append(params)
+
+            def executemany(self, sql, rows):
+                inserted.extend(rows)
+
+            def fetchone(self):
+                return self._one
+
+            def fetchall(self):
+                return self._res
+
+        class FakeConn:
+            def cursor(self):
+                return FakeCur()
+
+            def transaction(self):
+                class _Tx:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        pass
+                return _Tx()
+
+        count = predictions.snapshot(FakeConn())
+        # screener_rank for d1 (missed) + d2 (latest), valuation_upside for d2 (latest)
+        self.assertEqual(count, 3)
+        self.assertIn(("screener_rank", d1), deleted)
+        self.assertIn(("screener_rank", d2), deleted)
+        self.assertIn(("valuation_upside", d2), deleted)
+        self.assertIn("ts >= s.ts - interval '10 days'", predictions.SNAP_SCORES_SQL)
+        self.assertIn("ts >= v.ts - interval '10 days'", predictions.SNAP_VAL_SQL)
+
+
 class SecMapOutage(unittest.TestCase):
     """2026-11-19: an SEC outage must not fail the S&P constituent refresh."""
 

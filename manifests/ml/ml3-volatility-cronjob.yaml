@@ -28,7 +28,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: volatility
-              image: local/marketdata-data:v17
+              image: local/marketdata-data:v18
               imagePullPolicy: Never
               command: ["python", "ml3.py", "run"]
               env:

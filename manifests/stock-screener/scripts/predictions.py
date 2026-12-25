@@ -38,7 +38,7 @@ SNAP_SCORES_SQL = """
     FROM stock_scores s
     JOIN LATERAL (
         SELECT adj_close FROM stock_prices
-        WHERE symbol = s.symbol AND ts >= now() - interval '7 days'
+        WHERE symbol = s.symbol AND ts >= s.ts - interval '10 days' AND ts <= s.ts
         ORDER BY ts DESC LIMIT 1) p ON TRUE
     WHERE s.ts = %s AND s.eligible AND s.rank IS NOT NULL
 """
@@ -48,7 +48,7 @@ SNAP_VAL_SQL = """
     FROM stock_valuations v
     JOIN LATERAL (
         SELECT adj_close FROM stock_prices
-        WHERE symbol = v.symbol AND ts >= now() - interval '7 days'
+        WHERE symbol = v.symbol AND ts >= v.ts - interval '10 days' AND ts <= v.ts
         ORDER BY ts DESC LIMIT 1) p ON TRUE
     WHERE v.ts = %s AND v.fair_value IS NOT NULL
 """
@@ -79,23 +79,44 @@ BENCH_AT_SQL = """
 
 LATEST_TS_SQL = "SELECT max(ts) FROM {table} WHERE ts >= now() - interval '4 days'"
 
+# F11: find recent run dates (last 7 days) that have source rows but no
+# prediction_snapshots yet, plus always include the latest run date so today's
+# snapshot stays idempotent.
+MISSING_TS_SQL = """
+    SELECT DISTINCT s.ts
+    FROM {table} s
+    WHERE s.ts >= now() - interval '7 days'
+      AND NOT EXISTS (
+          SELECT 1 FROM prediction_snapshots ps
+          WHERE ps.kind = %s AND ps.ts = s.ts
+      )
+    ORDER BY s.ts
+"""
+
 
 def snapshot(conn):
-    """Snapshot each source at ITS latest run day (not the calendar day: just
-    after UTC midnight today's run doesn't exist yet, and a skipped run must
-    not silently snapshot nothing)."""
+    """Snapshot each source at its latest run day AND backfill any missed days
+    within the last 7 days (F11: recovers automatically from a skipped nightly
+    run without touching already-recorded write-once snapshot days)."""
     rows = []
     with conn.cursor() as cur:
         for kind, table, sql in (
                 ("screener_rank", "stock_scores", SNAP_SCORES_SQL),
                 ("valuation_upside", "stock_valuations", SNAP_VAL_SQL)):
             cur.execute(LATEST_TS_SQL.format(table=table))
-            ts = cur.fetchone()[0]
-            if ts is None:
-                print(f"WARN no fresh {table} rows — {kind} skipped", flush=True)
-                continue
-            cur.execute(sql, (ts,))
-            rows += [(kind, s, u, ts, v, a, c) for s, u, v, a, c in cur.fetchall()]
+            latest = cur.fetchone()[0]
+            dates = []
+            if latest is not None:
+                dates.append(latest)
+            else:
+                print(f"WARN no fresh {table} rows — {kind} latest skipped", flush=True)
+            cur.execute(MISSING_TS_SQL.format(table=table), (kind,))
+            for (missed_ts,) in cur.fetchall():
+                if missed_ts is not None and missed_ts not in dates:
+                    dates.append(missed_ts)
+            for ts in sorted(dates):
+                cur.execute(sql, (ts,))
+                rows += [(kind, s, u, ts, v, a, c) for s, u, v, a, c in cur.fetchall()]
     if not rows:
         return 0
     with conn.transaction():

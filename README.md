@@ -47,7 +47,7 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
 | Node | Hardware | Role |
 |------|----------|------|
 | `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana + `openbb-api` (`:6900`) + 9 `local/marketdata-openbb:v2` CronJobs; Kronos ONNX (`:8081`) |
-| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v55`), `marketview` (`v17`) (pinned); floating ingestion |
+| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v56`), `marketview` (`v17`) (pinned); floating ingestion |
 | `pi2` | Pi 3 B+, 1 GB | CPU ingestion worker |
 | `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager`, `llm-prometheus` (pinned); floating ingestion |
 | `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB, sentiment, NER, LLM gateway, `arm64` image builds |
