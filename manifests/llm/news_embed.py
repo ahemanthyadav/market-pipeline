@@ -22,7 +22,7 @@ import urllib.request
 
 import psycopg
 
-from langfuse_tracing import traced_chat, flush
+from langfuse_tracing import start_run_trace, traced_chat, flush
 
 
 def connect():
