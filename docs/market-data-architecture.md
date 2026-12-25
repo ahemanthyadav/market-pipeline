@@ -2,10 +2,13 @@
 
 > **Status:** live in production on the home k3s cluster. Reconciled with `manifests/` **2026-12-25**
 > (47 CronJobs in `manifests/`; `ops-tools/workloads.py --check` keeps the tables honest).
-> **Live state (2026-12-25):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers;
-> Orins run voice-services standalone, no k3s). `grafana` and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v2`,
-> amd64) are pinned to `minipc`; `telegram-bot` (`v56`) and `marketview` (`v17`) run on `pi1`; `timescaledb-0` and
-> `llm-gateway` run on `tx2`.
+> **Live state (2026-12-25):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers,
+> Pi kubelet memory protection F6 active; Orins run voice-services standalone, no k3s). `grafana`, `openbb-api`
+> (`:6900`), `kube-state-metrics` (`llm` ns), and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v2`, amd64)
+> are pinned to `minipc`; `telegram-bot` (`v56`) and `marketview` (`v17`) run on `pi1`; `llm-prometheus`,
+> `alertmanager`, and `pg-backup` run on `pi3`; `timescaledb-0` and `llm-gateway` run on `tx2`. Floating jobs run
+> `local/marketdata-data:v18` (23 jobs; `sdmx-fetcher` and `edgar-fetcher` suspended pending import debugging) and
+> `local/marketdata-light:v3` (11 jobs). 2026-12-24 incident closed except owner F7 (`velero/minio`).
 > Doc map: this file = **architecture** (what the system is);
 > `market-data-pipeline-plan.md` = design history + build log;
 > `market-data-pipeline-operations-manual.md` = runbooks + copy-paste commands;
@@ -85,10 +88,10 @@ flowchart LR
     end
 
     subgraph K8S["k3s cluster · namespace market-data · Tailscale-only perimeter"]
-        JOBS["47 CronJobs + 2 Deployments<br/>(fetchers · scorers · screener chain · telegram)"]
+        JOBS["47 CronJobs + Deployments<br/>(fetchers · scorers · screener chain · openbb-api · telegram)"]
         TSDB[("TimescaleDB 2.30.1-pg16<br/>single instance · TX2 sda4 SSD")]
-        GRAF["Grafana 12 (pi3)<br/>6 dashboards · 3 alert rules"]
-        TGB["Telegram digest CronJob +<br/>two-way listener Deployment (pi1)"]
+        GRAF["Grafana 12 (minipc)<br/>11 dashboards · alert rules"]
+        TGB["Telegram digest CronJob +<br/>two-way listener Deployment (pi1, v56)"]
     end
 
     ADMIN["Admin workstation<br/>kubectl · ops-tools SSH helpers"]
@@ -642,8 +645,8 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | fx-fetcher | 0 23 * * * | local/marketdata-data:v18 | fx_rates (10 pairs) |
 | yields-fetcher | 15 23 * * * | local/marketdata-data:v18 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v18 | interest_rates DFF + bond_yields DGS2/10/30 |
-| sdmx-fetcher | 15 0 * * * | local/marketdata-data:v18 | interest_rates (ECB, IMF, OECD via sdmx1) |
-| edgar-fetcher | 45 0 * * * | local/marketdata-data:v18 | capital_flows (SEC EDGAR 10-K/10-Q/13F/insider via edgartools) |
+| sdmx-fetcher | 15 0 * * * | local/marketdata-data:v18 | interest_rates (ECB, IMF, OECD via sdmx1; **suspended live 2026-12-25** pending canary timeout fix) |
+| edgar-fetcher | 45 0 * * * | local/marketdata-data:v18 | capital_flows (SEC EDGAR 10-K/10-Q/13F/insider via edgartools; **suspended live 2026-12-25** pending canary timeout fix) |
 | news-fetcher | 45 23 * * * | local/marketdata-light:v3 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v2 (TX2 only) | news_sentiment |
 | ta-compute | 30 0 * * * | local/marketdata-data:v18 | technical_indicators |

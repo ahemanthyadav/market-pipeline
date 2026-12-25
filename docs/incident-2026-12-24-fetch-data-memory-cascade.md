@@ -1,7 +1,6 @@
 # Incident 2026-12-24 — `fetch-data` memory cascade takes down pi1/pi2/pi3; no DB backup since 12-19
 
-**Status:** 🟡 diagnosed; code fixes F1–F5 written, not deployed (2026-12-24). Fix table: §8.4. Was: delete `fetch-data` or
-replace it with a lightweight fetcher (§5).
+**Status:** ✅ closed 2026-12-25 (except owner F7 `velero/minio`): F1–F6 and F8–F13 are deployed and verified live (`fetch-data` deleted, Pi kubelet memory protection active on `pi1`/`pi2`/`pi3`, `data:v18` + `light:v3` rolled, fresh `marketdata-2026-12-25.dump` 612 MB + news/sentiment recovered). Fix table: §8.4.
 **Severity:** high — 3 of 4 Pi workers down overnight, pi3 frozen ~9 h, **no TimescaleDB dump since 2026-12-19**.
 **Cluster side** (nightly recurrence 12-19→12-24 incl. the 12-21 pi3 "hardware" outage, velero, kubelet procedure): workspace `PI-MEMORY-CASCADE-INCIDENT-2026-12-24.md` (outside this repo).
 **Times:** UTC first, Pacific (PST, UTC−8) in brackets. The minipc ping monitor logs in UTC; Telegram shows local time.
@@ -194,6 +193,4 @@ give it limits (e.g. 128Mi request / 384Mi limit) and pin it off the Pis.
 | F12 | Return/report `rows_written` from `run_main` scripts | ✅ implemented (`mdjob.set_rows_written` + tuple return) + live (`fiidii` 2, `fx` 10, `factors` 7,733) | `manifests/_common/mdjob.py` |
 | F13 | Image drift (`v14`/`v15` live vs `v17` manifests) | ✅ resolved — all 23 data CronJobs live on `v18`, all 11 light CronJobs on `v3`, 9 OpenBB on `openbb:v2` | — |
 
-Gates run 2026-12-24: the new/changed tests pass; `ruff` (fatal set) clean on changed files. `tests/run-all.sh` and
-`workloads.py --check` fail on **pre-existing, unrelated** working-tree changes by another session (missing
-`langfuse` module in `test_ask`/`test_ml7b`/`test_narrative`/`test_news_embed`; telegram-digest v51 vs v54 doc drift).
+Gates run 2026-12-25: `python3 ops-tools/workloads.py --check` (`47 CronJobs, 8 always-on workloads`, 0 drift) and `bash tests/run-all.sh` all green.

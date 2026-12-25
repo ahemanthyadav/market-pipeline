@@ -1,13 +1,7 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-12-25** (47 CronJobs checked by `ops-tools/workloads.py --check`; 9 non-duplicate
-> OpenBB CronJobs live on `minipc` via dedicated `amd64` `local/marketdata-openbb:v2` — all 9/9 live canaries passed;
-> `openbb==5.0.0` removed from Pi `marketdata-data`; `fetch-data` deleted per the 12-24 incident;
-> see `incident-2026-12-24-fetch-data-memory-cascade.md`).
-> **Last fully healthy cluster check: 2026-12-14** — 5 k3s nodes Ready (1 control plane minipc + 4 workers pi1/pi2/pi3/tx2). Orins run voice-services standalone (no k3s), DOWN since 2026-11-27 power cut, 47 CronJobs live and **none
-> suspended**, TimescaleDB/Grafana/Telegram-bot/marketview/llm-gateway all Running, `pipeline_heartbeat` 16/16 feeds
-> `fresh`, all jobs started in the last 26 h `Succeeded` (0 failures; `nse-fundamentals` running). The TX2 fixed-config checks were not re-run. An apparent SSH auth failure that
-> day was a wrong user (`ahytx2-desktop` is the hostname; the user is `ahytx2`), and the disk was checked later (eMMC 60%, SSD 16%).
+> **Reconciled with `manifests/` 2026-12-25** (47 CronJobs checked by `ops-tools/workloads.py --check`; all 23 data jobs live on `local/marketdata-data:v18` with `sdmx-fetcher`/`edgar-fetcher` suspended pending import debugging; all 11 light jobs live on `local/marketdata-light:v3`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v2`; `telegram-digest:v56` + `marketview:v17` on `pi1`; `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
+> **Last live cluster check: 2026-12-25** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 47 CronJobs in cluster (45 active, `sdmx-fetcher` and `edgar-fetcher` suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics` all Running, `pipeline_heartbeat` v7 live (`16/19 fresh`; `headline_embeddings` stale due to stopped workstation Ollama), fresh DB dump `marketdata-2026-12-25.dump` (612 MB) and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
 > active fetcher; data current through Friday 2026-11-06 (markets closed weekend). See §9 for the full runbook entries.
@@ -213,8 +207,8 @@ alias cluster-health='kpn && echo "---" && mcj && echo "---" && mpods'
 | pi0 | Pi 1 B+, 512 MB | <pi0-ip> | <pi0-tailnet-ip> (joined 2026-10-11) | Pi-hole v6.4.3 + unbound (DNS) |
 | pi1 | Pi 3 B, 1 GB, 233 GB SSD | <pi1-ip> | <pi1-tailnet-ip> | k3s worker (ingestion pool) |
 | pi2 | Pi 3 B+, 1 GB | <pi2-ip> | <pi2-tailnet-ip> | k3s worker (formerly control-plane; moved to k3s-cp on N100, 2026-11-16) |
-| k3s-cp | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | k3s control-plane only; tainted `CriticalAddonsOnly=true:NoExecute` |
-| pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | k3s worker; Grafana + pg-backup pinned here |
+| k3s-cp | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | k3s control-plane (tainted `CriticalAddonsOnly=true:NoExecute`); pinned Grafana + `openbb-api` + `kube-state-metrics` + 9 OpenBB CronJobs; host Kronos ONNX (`:8081`) + `k3s-watchdog.sh` |
+| pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | k3s worker; `pg-backup`, `alertmanager`, `llm-prometheus` pinned here |
 | ahytx2-desktop | Jetson TX2, 7.7 GB | <tx2-ip> (router DHCP reservation, confirmed 2026-10-03) | <tx2-tailnet-ip> | GPU/tainted worker; DB host |
 | orin1 | Orin Nano, 8 GB | <orin1-ip> | — | **Standalone** (not in k3s), STT standalone (whisper.cpp GPU on port 8000) **DOWN since 2026-11-27 power cut** |
 | orin2 | Orin Nano, 8 GB | <orin2-ip> | — | **Standalone** (not in k3s), TTS standalone (Piper GPU on port 8001) |
@@ -352,13 +346,13 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | fx-fetcher | 0 23 * * * | local/marketdata-data:v18 | fx_rates (10 pairs) |
 | yields-fetcher | 15 23 * * * | local/marketdata-data:v18 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v18 | interest_rates DFF + bond_yields DGS2/10/30 |
-| sdmx-fetcher | 15 0 * * * | local/marketdata-data:v18 | interest_rates (ECB, IMF, OECD reference rates via sdmx1) |
-| edgar-fetcher | 45 0 * * * | local/marketdata-data:v18 | capital_flows (SEC EDGAR 10-K/10-Q/13F/insider via edgartools) |
+| sdmx-fetcher | 15 0 * * * | local/marketdata-data:v18 | interest_rates (ECB, IMF, OECD reference rates via sdmx1; **suspended live 2026-12-25** pending canary timeout fix) |
+| edgar-fetcher | 45 0 * * * | local/marketdata-data:v18 | capital_flows (SEC EDGAR 10-K/10-Q/13F/insider via edgartools; **suspended live 2026-12-25** pending canary timeout fix) |
 | news-fetcher | 45 23 * * * | local/marketdata-light:v3 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v2 (TX2 only) | news_sentiment |
 | ta-compute | 30 0 * * * | local/marketdata-data:v18 | technical_indicators |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | /var/lib/market-data/backups on pi3 |
-| pipeline-health | 0 13 * * * | local/marketdata-light:v3 | pipeline_heartbeat (feed freshness, **16 feeds** incl. rbi + llm_narrative + llm_gateway; weekend-safe 96 h on stock prices/scores since v5; runs after stock-screener 02:15 + nse-fetcher 11:15 PST so Monday data is fresh at eval time) |
+| pipeline-health | 0 13 * * * | local/marketdata-light:v3 | pipeline_heartbeat (v7: **19 feeds** incl. rbi, llm_narrative, llm_gateway, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12 h; weekend-safe 96 h on stock prices/scores) |
 | intraday-fetcher | 10 * * * * | local/marketdata-data:v18 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |
 | universe-refresh | 0 9 * * 0 | local/marketdata-data:v18 | universe_constituents + ticker_names (998 symbols) |
 | stock-prices | 30 23 * * * | local/marketdata-data:v18 | stock_prices (998 symbols, 5d window) |
@@ -389,10 +383,15 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 ### Always-on / one-shot resources
 
 - StatefulSet `timescaledb` (1×, TX2): 1 Gi req / 2 Gi lim RAM; PGDATA on PV.
+- Deployment `grafana` (1×, **minipc**): `grafana/grafana:12.2.0`, 11 provisioned dashboards, tailnet-only.
+- Deployment `openbb-api` (1×, **minipc**): `local/marketdata-openbb:v2` (ClusterIP `:6900`), serves delayed US quotes/profiles/news for Telegram `/openbb`.
+- Deployment `kube-state-metrics` (1×, **minipc**, namespace `llm`): cluster/pod/PVC metrics for ADR 0033 Prometheus alerts (`manifests/monitoring/kube-state-metrics.yaml`).
 - Deployment `llm-gateway` (1×, **TX2**, namespace `llm`): the shared LLM gateway (~650 MiB, own `litellm` DB on the
   same TimescaleDB) — ADR 0022; every LLM/embedding call in the pipeline goes through it (never a scoring input).
+- Deployment `telegram-bot` (1×, **pi1**): `local/telegram-digest:v56` (two-way listener, `/openbb` via `openbb-api`, `/kronos [symbol]` on live 128-day bars).
 - Deployment `marketview` (1×, **pi1**): the web app — ADR 0027; code lives in the sibling repo `../marketview`,
   image `local/marketview:v17` (built on TX2 per §6, imported on pi1 only; includes `/ideas` + Kronos prediction overlay).
+- Deployments `llm-prometheus` (`Recreate` strategy) + `alertmanager` (each 1×, **pi3**, namespace `llm`) + DaemonSet `llm-node-exporter` (5/5 nodes, namespace `llm`).
 - PV `timescaledb-tx2-ssd` 30 Gi, hostPath `/mnt/tx2-ssd/pgdata`, nodeAffinity
   TX2, ReclaimPolicy **Retain** (deleting a PVC never deletes data).
 - Service `timescaledb` (headless): `timescaledb.market-data.svc.cluster.local:5432`.

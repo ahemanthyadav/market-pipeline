@@ -4,10 +4,10 @@
 > deployed digest + alert pipeline is wired, how to operate and change it, and
 > the tiered menu of two-way/next-step upgrades with their real constraints.
 > **Live 2026-12-25 (v56):** Deployment (`telegram-bot`) and both CronJobs (`telegram-digest`, `telegram-alerts`) run `local/telegram-digest:v56` on `pi1`. Additions since `v47`:
-> - **`/openbb`** (`manifests/telegram/openbb_cmd.py`, `openbb==5.0.0`): delayed US quotes, prices, news, and profiles (`/openbb <symbol>` or `/openbb <price|quote|news|profile> <symbol>`), formatted ≤ 38 chars (`PHONE_WIDTH`); Indian tickers redirect to `/stock`.
-> - **`/kronos`** (`bot.py` `cmd_kronos`, env `KRONOS_URL` from Secret `telegram-bot` key `kronos-url` → `minipc:8081/predict`): POSTs `seq_len=128` input (shape/stamp fixes in v52–v54) and reports `s1_logits`/`s2_logits` direction; currently uses synthesized demo input pending live market-bar wiring.
+> - **`/openbb`** (`manifests/telegram/openbb_cmd.py`, backed by `openbb-api` Service on `minipc:6900`, `openbb` SDK removed from Pi image): delayed US quotes, prices, news, and profiles (`/openbb <symbol>` or `/openbb <price|quote|news|profile> <symbol>`; `"openbb"` registered in `router.ARG_COMMANDS`), formatted ≤ 38 chars (`PHONE_WIDTH`); Indian tickers redirect to `/stock`.
+> - **`/kronos [symbol]`** (`bot.py` `cmd_kronos`, `"kronos"` in `router.ARG_COMMANDS`, env `KRONOS_URL` from Secret `telegram-bot` key `kronos-url` → `minipc:8081/predict`): queries 128 daily bars from TimescaleDB (`stock_prices` / `index_prices`, default `^GSPC`), POSTs quantized tokens + timestamps to `minipc:8081/predict`, and reports live direction + logits summary (canaried on `^GSPC` and `PLTR` 2026-12-25).
 > - **Valuation cross-method reconciliation** (`stocks.py` `valuation_text`): renders outlier flags (`⚠️`) alongside the 15-method intrinsic panel.
-> - **Langfuse tracing** in `ask.py` (working tree, via `manifests/llm/langfuse_tracing.py` — rides next image cycle).
+> - **Langfuse tracing** in `ask.py` (baked into `v55`/`v56` via `manifests/llm/langfuse_tracing.py` + `langfuse==5.3.0`).
 > **Live 2026-12-14 (v47):** voice input **temporarily unavailable** (orin1/STT down since 2026-11-27 power cut). Send the bot a voice note (up to 30 s) and it replies
 > "🎙 Heard: …" and then answers the transcript exactly as if it had been typed — same router, same
 > commands. `voice.py` downloads the note from Telegram and posts it to `stt-service` on orin1

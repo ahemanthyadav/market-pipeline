@@ -8,17 +8,18 @@ A daily market-data platform for Indian + global markets running on a 5-node k3s
 External Sources (Yahoo Finance, NSE API, FRED, RSS, RBI, SEC EDGAR, OpenBB, SDMX)
         │
         ▼
-k3s CronJobs (48 jobs in manifests, namespace market-data) — Pacific / IST schedules
-  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion, screener, valuation, ML-1/ML-3
+k3s CronJobs (47 jobs in manifests, namespace market-data) — Pacific / IST schedules
+  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion (data:v18, light:v3), screener, valuation, ML-1/ML-3
   ├── TX2 (gpu taint): sentiment-scorer (FinBERT), headline-ner
-  └── minipc (amd64, CriticalAddonsOnly toleration): 9 OpenBB SDK fetchers
+  └── minipc (amd64, CriticalAddonsOnly toleration): 9 OpenBB SDK fetchers (openbb:v2)
         │
         ▼
 TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
         │
         ├──▶ Grafana v12 (minipc, tailnet-only, 11 provisioned dashboards, alert rules)
-        ├──▶ marketview (pi1, FastAPI explorer + Kronos overlay)
-        ├──▶ Telegram Bot (pi1, morning digest + two-way commands + /openbb + /kronos)
+        ├──▶ openbb-api (minipc, :6900, ClusterIP — backs Telegram /openbb)
+        ├──▶ marketview (pi1, v17, FastAPI explorer + Kronos overlay)
+        ├──▶ Telegram Bot (pi1, v56, morning digest + two-way commands + /openbb + /kronos)
         └──▶ pg-backup (daily pg_dump to pi3 SSD, 7-day retention)
 ```
 
@@ -46,7 +47,7 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
 
 | Node | Hardware | Role |
 |------|----------|------|
-| `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana + `openbb-api` (`:6900`) + 9 `local/marketdata-openbb:v2` CronJobs; Kronos ONNX (`:8081`) |
+| `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana + `openbb-api` (`:6900`) + `kube-state-metrics` (`llm` ns) + 9 `local/marketdata-openbb:v2` CronJobs; Kronos ONNX (`:8081`); `k3s-watchdog.sh` (`*/2`) |
 | `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v56`), `marketview` (`v17`) (pinned); floating ingestion |
 | `pi2` | Pi 3 B+, 1 GB | CPU ingestion worker |
 | `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager`, `llm-prometheus` (pinned); floating ingestion |
@@ -89,8 +90,8 @@ python3 ops-tools/audit-job-runs.py
 | `/ask <question>` | Question answered from stored facts (numbers checked; Langfuse-traced) |
 | `/stock <symbol>` | Price, trend, score, valuation, news |
 | `/valuation <symbol>` | All 15 intrinsic valuation methods + outlier flags |
-| `/openbb [price\|quote\|news\|profile] <symbol>` | Delayed US market quotes, profiles, and news via OpenBB SDK |
-| `/kronos` | Kronos ONNX model direction read (`minipc:8081`) |
+| `/openbb [price\|quote\|news\|profile] <symbol>` | Delayed US market quotes, profiles, and news via `openbb-api` (`minipc:6900`) |
+| `/kronos [symbol]` | Kronos ONNX direction read on 128-day TimescaleDB bars (`minipc:8081`, default `^GSPC`) |
 | `/top <factor> <universe>` | Best by value/quality/growth/momentum/risk |
 | `/multibagger <universe>` | Small, fast-growing, high-return candidates |
 | `/sectors <universe>` | Sector medians + fair-value gap |
