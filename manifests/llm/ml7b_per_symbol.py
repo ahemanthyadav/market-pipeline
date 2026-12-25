@@ -10,6 +10,7 @@ Exit 0 even if some symbols fail — narrative is optional, never scoring input.
 Env: PG*; LLM_BASE_URL, LLM_API_KEY (Secret llm-gateway-key);
      LLM_CAPABILITY (default fast-json); MAX_SYMBOLS (default 10);
      PAUSE (s between symbol calls, default 7 — gateway allows 10 req/min).
+Langfuse: LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (Secret langfuse-keys).
 Runs on the existing pipeline-health image (psycopg only; HTTP via stdlib).
 """
 import hashlib
@@ -24,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 
 from factcheck import NUM, SMALL_INTS, allowed_numbers, bad_numbers, strip_fences, wrong_directions  # noqa: F401
+from langfuse_tracing import start_run_trace, traced_chat, flush
 
 IST = timezone(timedelta(hours=5, minutes=30))
 KIND = "per_symbol"
@@ -83,7 +85,30 @@ def ask(messages, model=None):
         summary = json.loads(raw)["summary"].strip()
     except (ValueError, KeyError, TypeError, AttributeError):
         summary = raw.strip()
-    return summary, data.get("model", "?")
+    used_model = data.get("model", "?")
+
+    # --- Langfuse: record the generation observation ----------------------
+    usage = data.get("usage") or {}
+    input_tokens = usage.get("prompt_tokens")
+    output_tokens = usage.get("completion_tokens")
+    if input_tokens is None or output_tokens is None:
+        input_tokens = input_tokens or sum(len(m.get("content", "").split()) for m in messages) * 13 // 10
+        output_tokens = output_tokens or len(summary.split()) * 13 // 10
+    traced_chat(
+        messages=messages,
+        model=used_model,
+        max_tokens=800,
+        temperature=0.2,
+        metadata={
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "status_code": 200,
+            "capability": os.environ.get("LLM_CAPABILITY", "fast-json"),
+        },
+    )
+    # ----------------------------------------------------------------------
+
+    return summary, used_model
 
 
 def narrate(facts, asker=ask):
@@ -145,55 +170,62 @@ def symbol_facts(cur, symbol, report_md):
 
 def main() -> int:
     day = datetime.now(IST).date()
-    conn = connect()
-    processed = skipped = failed = 0
-    started = time.monotonic()
-    try:
-        cur = conn.cursor()
-        print(f"ML7B-START day={day} max_symbols={MAX_SYMBOLS}", flush=True)
-        symbols = shortlist_symbols(cur, MAX_SYMBOLS)
-        print(f"ML7B-SYMBOLS count={len(symbols)}", flush=True)
-        for symbol, report_md in symbols:
-            facts = symbol_facts(cur, symbol, report_md)
-            ch = content_hash(facts)
-            # content-hash cache: skip if same symbol+kind+hash already written today
-            cur.execute("SELECT 1 FROM llm_narratives WHERE ts=%s AND kind=%s AND symbol=%s LIMIT 1",
-                        (day, KIND, symbol))
-            if cur.fetchone():
-                skipped += 1
-                continue
-            if not facts.get("close"):
-                failed += 1
-                continue
-            if out_of_budget(time.monotonic() - started):
-                left = len(symbols) - processed - skipped - failed
-                print(f"ML7B-BUDGET stopped after {time.monotonic() - started:.0f}s, "
-                      f"{left} symbols left for the next run", flush=True)
-                break
-            status, summary, model, attempts, detail = narrate(facts)
-            if status == "ok":
-                summary_tagged = f"[{symbol}#{ch}] {summary}"
-            else:
-                summary_tagged = f"[{symbol}#{ch}] {detail or status}"
-            with conn.transaction():
-                cur2 = conn.cursor()
-                cur2.execute("DELETE FROM llm_narratives WHERE ts=%s AND kind=%s AND symbol=%s",
-                             (day, KIND, symbol))
-                cur2.execute("INSERT INTO llm_narratives (ts, kind, status, summary, model, attempts, detail, facts, symbol) "
-                             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                             (day, KIND, status, summary_tagged, model, attempts, detail,
-                              json.dumps(facts), symbol))
-                cur2.close()
-            if status == "ok":
-                processed += 1
-            else:
-                failed += 1
-            print(f"ML7B-{status.upper()} {symbol} attempts={attempts} {detail[:80]}", flush=True)
-            time.sleep(PAUSE)
-        cur.close()
-    finally:
-        conn.close()
-    print(f"ML7B-OK processed={processed} skipped={skipped} failed={failed}", flush=True)
+    run_id = f"{day.isoformat()}"
+    # --- Langfuse: root span for this ml7b run ---------------------------
+    with start_run_trace("ml7b-per-symbol", "per_symbol", run_id):
+        # -----------------------------------------------------------------
+        conn = connect()
+        processed = skipped = failed = 0
+        started = time.monotonic()
+        try:
+            cur = conn.cursor()
+            print(f"ML7B-START day={day} max_symbols={MAX_SYMBOLS}", flush=True)
+            symbols = shortlist_symbols(cur, MAX_SYMBOLS)
+            print(f"ML7B-SYMBOLS count={len(symbols)}", flush=True)
+            for symbol, report_md in symbols:
+                facts = symbol_facts(cur, symbol, report_md)
+                ch = content_hash(facts)
+                # content-hash cache: skip if same symbol+kind+hash already written today
+                cur.execute("SELECT 1 FROM llm_narratives WHERE ts=%s AND kind=%s AND symbol=%s LIMIT 1",
+                            (day, KIND, symbol))
+                if cur.fetchone():
+                    skipped += 1
+                    continue
+                if not facts.get("close"):
+                    failed += 1
+                    continue
+                if out_of_budget(time.monotonic() - started):
+                    left = len(symbols) - processed - skipped - failed
+                    print(f"ML7B-BUDGET stopped after {time.monotonic() - started:.0f}s, "
+                          f"{left} symbols left for the next run", flush=True)
+                    break
+                status, summary, model, attempts, detail = narrate(facts)
+                if status == "ok":
+                    summary_tagged = f"[{symbol}#{ch}] {summary}"
+                else:
+                    summary_tagged = f"[{symbol}#{ch}] {detail or status}"
+                with conn.transaction():
+                    cur2 = conn.cursor()
+                    cur2.execute("DELETE FROM llm_narratives WHERE ts=%s AND kind=%s AND symbol=%s",
+                                 (day, KIND, symbol))
+                    cur2.execute("INSERT INTO llm_narratives (ts, kind, status, summary, model, attempts, detail, facts, symbol) "
+                                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                                 (day, KIND, status, summary_tagged, model, attempts, detail,
+                                  json.dumps(facts), symbol))
+                    cur2.close()
+                if status == "ok":
+                    processed += 1
+                else:
+                    failed += 1
+                print(f"ML7B-{status.upper()} {symbol} attempts={attempts} {detail[:80]}", flush=True)
+                time.sleep(PAUSE)
+            cur.close()
+        finally:
+            conn.close()
+        print(f"ML7B-OK processed={processed} skipped={skipped} failed={failed}", flush=True)
+    # --- Langfuse: flush traces before exit ------------------------------
+    flush()
+    # ---------------------------------------------------------------------
     return 0
 
 

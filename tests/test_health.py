@@ -45,5 +45,33 @@ class Health(unittest.TestCase):
         self.assertIn("COALESCE(EXCLUDED.last_data_ts, pipeline_heartbeat.last_data_ts)", h.GATEWAY_UPSERT)
 
 
+    # v7 (2026-12-24 incident)
+    def test_fundamentals_freshness_uses_job_runs_not_period_dates(self):
+        feed = {f[0]: f for f in h.FEEDS}["stock_fundamentals"]
+        self.assertIn("job_runs", feed[1])
+        self.assertIn("'stock-fundamentals'", feed[1])
+        self.assertNotIn("max(ts) FROM stock_fundamentals", feed[1])
+
+    def test_new_feeds_present_and_time_bounded(self):
+        feeds = {f[0]: f for f in h.FEEDS}
+        for name in ("headline_embeddings", "factor_returns", "prediction_outcomes"):
+            self.assertIn(name, feeds)
+            self.assertIn("ts >= now() - interval", feeds[name][1])   # AGENTS rule 9
+
+    def test_outcomes_use_resolved_at_and_factors_allow_publication_lag(self):
+        feeds = {f[0]: f for f in h.FEEDS}
+        self.assertIn("resolved_at", feeds["prediction_outcomes"][1])
+        self.assertGreaterEqual(feeds["factor_returns"][3], 75 * 24)
+
+    def test_feed_names_unique(self):
+        names = [f[0] for f in h.FEEDS]
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_abandoned_sweep_outlives_longest_deadline(self):
+        self.assertGreater(h.ABANDONED_HOURS, 9)           # stock-fundamentals deadline 32400 s
+        self.assertIn("status = 'running'", h.SWEEP_ABANDONED)
+        self.assertIn("status = 'fail'", h.SWEEP_ABANDONED)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

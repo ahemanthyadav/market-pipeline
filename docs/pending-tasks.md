@@ -4,6 +4,9 @@
 > the linked docs — this file is the index + status. Maintained per AGENTS.md docs
 > discipline: mark items ✅ with a date (and where the completion is recorded) when
 > done; prune ✅ lines into the relevant doc's history at housekeeping time.
+> **2026-12-25 OpenBB API + Telegram `v55` LIVE:** Deployed `openbb-api` Deployment + Service (`:6900`) on `minipc` reusing `local/marketdata-openbb:v2`. Fixed `/openbb` routing hijack (`"openbb"` added to `router.ARG_COMMANDS`), switched `openbb_cmd.py` to call `openbb-api` over HTTP, removed `openbb==5.0.0` from `telegram-digest`, baked `langfuse_tracing.py` into `v55`, and rolled `local/telegram-digest:v55` (212 MB tarball) on `pi1` (bot + digest + alerts).
+> **2026-12-25 OpenBB CronJobs LIVE on `minipc` (`local/marketdata-openbb:v2`, amd64):** Built dedicated `amd64` OpenBB image with `openbb-build` pre-baked (`manifests/images/openbb/`), removed `openbb==5.0.0` from Pi `marketdata-data` image + removed 7 duplicate OpenBB manifests (`cboe`, `ecb`, `famafrench`, `federal_reserve`, `imf`, `oecd`, `sec`), pinned the 9 non-duplicate OpenBB CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) to `minipc` (`CriticalAddonsOnly` toleration, `512Mi/2Gi` memory, non-root uid 1000, `backoffLimit: 1`). Fixed 5 script bugs (`cftc` codes/fields + `ux_capital_flows_key`, `usda` month parsing + real USD values, `deribit` daily OHLC aggregation, `finra` `short_interest`, `jodi` 24m window). **All 9/9 live canaries passed on `minipc`** with `job_runs.status='ok'`.
+> **2026-12-24 INCIDENT (open):** `fetch-data` (OpenBB SDK, ~1 GB peak) froze pi2 → pi3 → pi1 nightly from 12-19 (pi3 down ~9 h on 12-24); unbounded `velero/minio` (added 12-19) froze pi1 and killed the 12-19 `stock-fundamentals` run. **No DB dump since 12-19; news chain stale since 12-20.** Code fixes F1–F5 ready in the working tree (fetch_data v2 at 22 MB, factors weekly, fundamentals bounded, heartbeat v7), **not deployed**; F6–F10 need owner go-ahead. Detail + fix table: `docs/incident-2026-12-24-fetch-data-memory-cascade.md` §8.
 > **Last reviewed: 2026-12-13** (owner: "complete all that can be done"): workstation backup pulls found dead since
 > 11-12 and fixed (cron pointed at the pre-reorg folder; `pull-k3s-backup.sh` had a quoting bug, so the N100 control
 > plane had **no backup at all** from 11-16 to 11-26); control-plane restore **rehearsed** (scratch container, 2 s to a
@@ -193,6 +196,26 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
 ---
 
 ## 1. Immediate (next checkpoint: tomorrow's `/health`)
+
+### 2026-12-23 pass: Control Plane Stability & Alerting (from ADR 0033)
+
+**Context:** 2026-12-23 02:30–20:40 IST cluster-wide outage (18 hours) caused by k3s control plane failure on N100 (minipc). Generated 72+ Telegram alerts via nodewatch.sh every 5 minutes. Root cause: N100 runs both k3s control plane AND Coolify Docker on same bare metal — documented risk with no HA, no resource isolation.
+
+| Priority | Action | Effort | Risk Reduction | ADR Ref |
+|----------|--------|--------|----------------|---------|
+| **P0** | Move Coolify off N100 → pve2 | 2–4 hrs | Eliminates #1 instability cause (shared host contention) | §Immediate Action Plan |
+| **P0** | Add k3s watchdog cron on minipc | 30 min | Auto-recovers API in <2 min if process dies | §Immediate Action Plan |
+| **P1** | Deploy kube-state-metrics + Prometheus rules | 1–2 hrs | Replaces nodewatch with proper alerting; covers pod/container/node metrics | §Alerting Improvements |
+| **P1** | Configure Alertmanager grouping/inhibition | 1 hr | Reduces alert spam 10x (group control plane → workers, inhibit worker alerts when API down) | §Alerting Improvements |
+| **P2** | Set up Vostro as secondary watcher (AR-12) | 2–3 hrs | Covers site-wide power/uplink loss; pi0 is single point of failure for alerting | §Monitoring Gaps |
+| **P3** | Evaluate k3s HA (3 control planes) | 1–2 days | True HA; requires 2 additional amd64 nodes or external datastore | §Prevention |
+
+- [ ] **P0: Move Coolify off N100 → pve2** — Migrate Coolify containers to pve2 Coolify (production SaaS host). N100 becomes dedicated k3s control plane. Verify: pve2 Coolify runs apps; N100 only k3s + systemd; no iptables/Docker contention.
+- [ ] **P0: Add k3s watchdog cron on minipc** — Create `/usr/local/bin/k3s-watchdog.sh` (check port 6443 every 2 min, restart k3s if down). Install in root crontab `*/2 * * * *`. Test: `systemctl stop k3s` → auto-restart < 2 min.
+- [ ] **P1: Deploy kube-state-metrics + Prometheus rules** — Deploy kube-state-metrics cluster-wide. Add critical rules: `KubeAPIServerDown` (no 6443 for 2m), `KubeNodeNotReady` (5m), `KubePodCrashLooping`, `KubePersistentVolumeFilling`. Use existing llm-prometheus on pi3.
+- [ ] **P1: Configure Alertmanager grouping/inhibition** — Alertmanager on pi3 (existing). Group by `alertname,cluster`; inhibit `KubeNodeNotReady` when `KubeAPIServerDown` firing; repeat_interval=4h; Telegram templates with runbook links.
+- [ ] **P2: Set up Vostro as secondary watcher (AR-12)** — Install nodewatch.sh on Vostro (remote, Tailscale). Monitor home nodes + k3s API over Tailscale. Telegram alerts on site power/uplink loss. Covers pi0 failure.
+- [ ] **P3: Evaluate k3s HA** — Decision: 3 control planes (need 2 amd64) vs external datastore (TimescaleDB on tx2) vs status quo + watchdog. Document cost/benefit.
 
 ### 2026-11-26 pass (owner: "complete all that can be done")
 

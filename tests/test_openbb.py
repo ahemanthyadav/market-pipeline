@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for manifests/telegram/openbb_cmd.py and the /openbb command in bot.py.
 
-No database, no network: OpenBB is stubbed with a fake router, and bot's
-psycopg/requests are stubbed (test_multiuser.py pattern).
+No database, no network: openbb-api HTTP calls and bot's psycopg/requests are
+stubbed (test_multiuser.py pattern).
 
     python3 tests/test_openbb.py
 """
@@ -13,100 +13,112 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "manifests" / "telegram"))
 
+# Stub requests before importing openbb_cmd / bot (hermetic, no network).
+_requests = sys.modules.get("requests")
+if _requests is None:
+    _requests = types.ModuleType("requests")
+    _requests.RequestException = type("RequestException", (Exception,), {})
+    _requests.post = _requests.get = lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("no network in openbb tests"))
+    sys.modules["requests"] = _requests
+
 import openbb_cmd  # noqa: E402
+import router  # noqa: E402
 import stocks  # noqa: E402
 
 
-class Fake:
-    def __init__(self, **kw):
-        self.__dict__.update(kw)
+class FakeResponse:
+    def __init__(self, payload, status_err=None):
+        self._payload = payload
+        self._status_err = status_err
+
+    def raise_for_status(self):
+        if self._status_err:
+            raise self._status_err
+
+    def json(self):
+        return self._payload
 
 
-class FakeOBB:
-    def __init__(self, results):
-        self.results = results
+def install_fake_http(handler):
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append((url, params, timeout))
+        return handler(url, params)
+
+    openbb_cmd.requests.get = fake_get
+    return calls
 
 
-class FakeEqRouter:
-    def __init__(self, mode="ok"):
-        self.mode = mode
-        self.calls = []
+SAMPLE_QUOTE = {
+    "symbol": "AAPL",
+    "name": "Apple Inc.",
+    "exchange": "NASDAQ-GS",
+    "sector": "Technology",
+    "industry": "Computer Manufacturing",
+    "last_price": 338.21,
+    "change": 0.45,
+    "change_percent": 0.0013,
+    "prev_close": 328.73,
+    "open": 339.00,
+    "high": 338.60,
+    "low": 326.33,
+    "year_low": 243.42,
+    "year_high": 360.83,
+    "market_cap": 4908389792320.0,
+    "dividend_yield": 0.0033,
+    "bid": 338.00,
+    "ask": 338.50,
+    "volume": 46800340.0,
+}
 
-    def quote(self, symbol=None, **kw):
-        self.calls.append(("quote", symbol, kw))
-        if self.mode == "empty":
-            return FakeOBB([])
-        if self.mode == "error":
-            raise RuntimeError("nasdaq is down")
-        return FakeOBB([Fake(symbol=symbol.upper(), name="Apple Inc.",
-                             exchange="NASDAQ-GS", sector="Technology",
-                             industry="Computer Manufacturing",
-                             last_price=338.21, change=0.45,
-                             change_percent=0.0013, prev_close=328.73,
-                             open=339.00, high=338.60, low=326.33,
-                             year_low=243.42, year_high=360.83,
-                             market_cap=4908389792320.0, dividend_yield=0.0033,
-                             bid=338.00, ask=338.50, volume=46800340.0)])
+SAMPLE_PROFILE = {
+    "symbol": "AAPL",
+    "name": "Apple Inc.",
+    "exchange": "NASDAQ-GS",
+    "sector": "Technology",
+    "industry": "Computer Manufacturing",
+    "long_description": "Apple designs consumer electronics.",
+    "employees": 164000,
+    "company_url": "https://apple.com",
+}
 
-    def profile(self, symbol=None, **kw):
-        self.calls.append(("profile", symbol, kw))
-        if self.mode == "empty":
-            return FakeOBB([])
-        return FakeOBB([Fake(symbol=symbol.upper(), name="Apple Inc.",
-                             exchange="NASDAQ-GS", sector="Technology",
-                             industry_group=None, industry_category=None,
-                             long_description="Apple designs consumer electronics.",
-                             short_description=None, employees=164000,
-                             company_url="https://apple.com")])
-
-
-class FakeNewsRouter:
-    def __init__(self, mode="ok"):
-        self.mode = mode
-        self.calls = []
-
-    def company(self, symbol=None, limit=None, **kw):
-        self.calls.append(("company", symbol, {"limit": limit, **kw}))
-        if self.mode == "empty":
-            return FakeOBB([])
-        return FakeOBB([Fake(title="Apple's newest iPhone could kick off a big "
-                             "upgrade cycle",
-                             date=__import__("datetime").date(2026, 12, 18))])
-
-
-def install(eq, news):
-    openbb_cmd._router = lambda: (eq, news)
+SAMPLE_NEWS = [
+    {
+        "title": "Apple's newest iPhone could kick off a big upgrade cycle",
+        "date": "2026-12-18T00:00:00",
+    }
+]
 
 
 class PriceTest(unittest.TestCase):
     def test_price_returns_formatted_line(self):
-        install(FakeEqRouter("ok"), FakeNewsRouter("ok"))
+        calls = install_fake_http(lambda u, p: FakeResponse({"results": [SAMPLE_QUOTE]}))
         out = openbb_cmd.price("AAPL")
         self.assertIn("<b>AAPL</b>", out)
         self.assertIn("last 338.21", out)
         self.assertIn("change 0.45 (+0.1%)", out)
         self.assertIn("market cap 4.91T", out)
-        self.assertEqual(openbb_cmd._router()[0].calls[0][0], "quote")
-        self.assertEqual(openbb_cmd._router()[0].calls[0][1], "AAPL")
+        self.assertTrue(calls[0][0].endswith("/api/v1/nasdaq/equity/quote"))
+        self.assertEqual(calls[0][1], {"symbol": "AAPL"})
 
     def test_price_empty_results(self):
-        install(FakeEqRouter("empty"), FakeNewsRouter("ok"))
+        install_fake_http(lambda u, p: FakeResponse({"results": []}))
         self.assertEqual(openbb_cmd.price("ZZZZ"), "No quote for <b>ZZZZ</b>.")
 
     def test_price_openbb_error(self):
-        install(FakeEqRouter("error"), FakeNewsRouter("ok"))
+        def boom(u, p):
+            raise RuntimeError("openbb-api is down")
+        install_fake_http(boom)
         out = openbb_cmd.price("AAPL")
         self.assertIn("OpenBB quote failed for <b>AAPL</b>", out)
         self.assertIn("RuntimeError", out)
 
-    def test_price_unavailable_without_sdk(self):
-        openbb_cmd._router = lambda: None
-        self.assertIn("OpenBB SDK is not installed", openbb_cmd.price("AAPL"))
-
 
 class QuoteTest(unittest.TestCase):
     def test_quote_returns_full_detail(self):
-        install(FakeEqRouter("ok"), FakeNewsRouter("ok"))
+        install_fake_http(lambda u, p: FakeResponse({"results": [SAMPLE_QUOTE]}))
         out = openbb_cmd.quote("AAPL")
         self.assertIn("<b>AAPL</b>", out)
         self.assertIn("bid 338.00 / ask 338.50", out)
@@ -114,38 +126,39 @@ class QuoteTest(unittest.TestCase):
         self.assertIn("div yield +0.33%", out)
 
     def test_quote_empty_results(self):
-        install(FakeEqRouter("empty"), FakeNewsRouter("ok"))
+        install_fake_http(lambda u, p: FakeResponse({"results": []}))
         self.assertEqual(openbb_cmd.quote("ZZZZ"), "No quote for <b>ZZZZ</b>.")
 
 
 class NewsTest(unittest.TestCase):
     def test_news_returns_headlines(self):
-        install(FakeEqRouter("ok"), FakeNewsRouter("ok"))
+        calls = install_fake_http(lambda u, p: FakeResponse({"results": SAMPLE_NEWS}))
         out = openbb_cmd.news("AAPL")
         self.assertIn("<b>AAPL</b>", out)
         self.assertIn("recent company news:", out)
         self.assertIn("iPhone could kick off", out)
         self.assertIn("18 Dec", out)
-        self.assertEqual(openbb_cmd._router()[1].calls[0][1], "AAPL")
-        self.assertEqual(openbb_cmd._router()[1].calls[0][2]["limit"], 5)
+        self.assertTrue(calls[0][0].endswith("/api/v1/news/company"))
+        self.assertEqual(calls[0][1], {"provider": "nasdaq", "symbol": "AAPL", "limit": 5})
 
     def test_news_empty_results(self):
-        install(FakeEqRouter("ok"), FakeNewsRouter("empty"))
+        install_fake_http(lambda u, p: FakeResponse({"results": []}))
         self.assertEqual(openbb_cmd.news("ZZZZ"), "No news for <b>ZZZZ</b>.")
 
 
 class ProfileTest(unittest.TestCase):
     def test_profile_returns_company_details(self):
-        install(FakeEqRouter("ok"), FakeNewsRouter("ok"))
+        calls = install_fake_http(lambda u, p: FakeResponse({"results": [SAMPLE_PROFILE]}))
         out = openbb_cmd.profile("AAPL")
         self.assertIn("<b>AAPL</b>", out)
         self.assertIn("Apple Inc.", out)
         self.assertIn("sector Technology", out)
         self.assertIn("employees 164,000", out)
         self.assertIn("about: Apple designs consumer electronics.", out)
+        self.assertTrue(calls[0][0].endswith("/api/v1/nasdaq/equity/profile"))
 
     def test_profile_empty_results(self):
-        install(FakeEqRouter("empty"), FakeNewsRouter("ok"))
+        install_fake_http(lambda u, p: FakeResponse({"results": []}))
         self.assertEqual(openbb_cmd.profile("ZZZZ"), "No profile for <b>ZZZZ</b>.")
 
 
@@ -155,7 +168,22 @@ class UsageTest(unittest.TestCase):
         for sub in ("price", "quote", "news", "profile"):
             self.assertIn(sub, out)
         self.assertIn("TimescaleDB", out)
-        self.assertIn("OpenBB SDK", out)
+        self.assertIn("OpenBB API", out)
+
+
+class RouterRegressionTest(unittest.TestCase):
+    """Regression: /openbb takes stock arguments and must never be hijacked to /stock."""
+
+    def test_openbb_in_arg_commands(self):
+        self.assertIn("openbb", router.ARG_COMMANDS)
+
+    def test_symbol_from_args_does_not_hijack_openbb(self):
+        lookup = lambda q: "PLTR" if "pltr" in q.lower() else None
+        self.assertIsNone(router.symbol_from_args("openbb", "news pltr", lookup))
+        self.assertIsNone(router.symbol_from_args("openbb", "pltr", lookup))
+        self.assertIsNone(router.symbol_from_args("openbb", "quote pltr", lookup))
+        # Sanity: no-arg commands still reroute
+        self.assertEqual(router.symbol_from_args("status", "pltr", lookup), "PLTR")
 
 
 class StocksFormattingTest(unittest.TestCase):
@@ -169,12 +197,6 @@ class StocksFormattingTest(unittest.TestCase):
 # ---------------------------------------------------------------- cmd_openbb routing
 
 class CmdRoutingTest(unittest.TestCase):
-    """cmd_openbb wiring: symbol lookup, .NS fallback, subcommand dispatch.
-
-    Stubs psycopg/requests (no DB, no network) like tests/test_multiuser.py,
-    then imports bot and replaces symbol_lookup + the openbb_cmd functions.
-    """
-
     @classmethod
     def setUpClass(cls):
         import os as _os
@@ -187,11 +209,6 @@ class CmdRoutingTest(unittest.TestCase):
         _psycopg.connect = lambda *a, **k: (_ for _ in ()).throw(
             AssertionError("no DB in cmd routing tests"))
         sys.modules.setdefault("psycopg", _psycopg)
-        _requests = types.ModuleType("requests")
-        _requests.RequestException = type("RequestException", (Exception,), {})
-        _requests.post = _requests.get = lambda *a, **k: (_ for _ in ()).throw(
-            AssertionError("no network in cmd routing tests"))
-        sys.modules.setdefault("requests", _requests)
         _os.environ.update(TELEGRAM_BOT_TOKEN="t", TELEGRAM_CHAT_ID="1",
                            PGPASSWORD="x")
         import bot  # noqa: E402
@@ -223,10 +240,14 @@ class CmdRoutingTest(unittest.TestCase):
         openbb_cmd.profile = self._orig["profile"]
 
     def _lookup(self, text):
-        return {"apple": "AAPL", "tsla": "TSLA"}.get(text.lower())
+        return {"apple": "AAPL", "tsla": "TSLA", "pltr": "PLTR"}.get(text.lower())
 
     def test_no_subcommand_returns_usage(self):
         self.assertEqual(self.bot.cmd_openbb("/openbb"), "USAGE")
+
+    def test_bare_symbol_dispatches_to_price(self):
+        self.assertEqual(self.bot.cmd_openbb("/openbb pltr"), "PRICED")
+        self.assertEqual(self.calls, [("price", "PLTR")])
 
     def test_price_resolves_name_through_lookup(self):
         out = self.bot.cmd_openbb("/openbb price apple")

@@ -1,31 +1,35 @@
 # Market Data Pipeline
 
-A daily market-data platform for Indian + global markets running on a 5-node k3s homelab cluster (4× Pi 3/3B+ workers, 1× Jetson TX2 database node, 1× N100 control plane). Orins run voice-services standalone (no k3s).
+A daily market-data platform for Indian + global markets running on a 5-node k3s homelab cluster (3× Pi 3/3B+ workers, 1× Jetson TX2 database node, 1× N100 control plane). Orins run voice-services standalone (no k3s).
 
 ## Architecture
 
 ```
-External Sources (Yahoo Finance, NSE API, FRED, RSS, RBI, SEC EDGAR)
+External Sources (Yahoo Finance, NSE API, FRED, RSS, RBI, SEC EDGAR, OpenBB, SDMX)
         │
         ▼
-k3s CronJobs (36 jobs, namespace market-data) — node-local schedules
+k3s CronJobs (48 jobs in manifests, namespace market-data) — Pacific / IST schedules
+  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion, screener, valuation, ML-1/ML-3
+  ├── TX2 (gpu taint): sentiment-scorer (FinBERT), headline-ner
+  └── minipc (amd64, CriticalAddonsOnly toleration): 9 OpenBB SDK fetchers
         │
         ▼
 TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
         │
-        ├──▶ Grafana v12 (pi3, tailnet-only, 6 dashboards, 3 alert rules)
-        ├──▶ Telegram Bot (pi1, morning digest + two-way commands)
+        ├──▶ Grafana v12 (minipc, tailnet-only, 11 provisioned dashboards, alert rules)
+        ├──▶ marketview (pi1, FastAPI explorer + Kronos overlay)
+        ├──▶ Telegram Bot (pi1, morning digest + two-way commands + /openbb + /kronos)
         └──▶ pg-backup (daily pg_dump to pi3 SSD, 7-day retention)
 ```
 
 **Key design principles:**
-- **No container registry** — images built natively on TX2, distributed as tarballs, `imagePullPolicy: Never`
+- **No container registry** — `arm64` images built natively on TX2 (`marketdata-data`, `marketdata-light`, `marketdata-ml`, `telegram-digest`, `marketview`); `amd64` OpenBB image (`local/marketdata-openbb:v2`) built on `amd64` with `openbb-build` pre-baked and imported onto `minipc`; all `imagePullPolicy: Never`
 - **Idempotent writers** — DELETE+INSERT own `(key, ts)` rows; unique indexes enforce no duplicates
 - **`stock_prices.ts = 00:00 UTC`** — all price timestamps are trade-date midnight UTC
 - **Own `adj_close`** — total-return close (close × dividend adjustments), never Yahoo's `Adj Close`
 - **Valuation is descriptive** — 15-method intrinsic panel never feeds scores/composite
 - **`v_*` contract views** — apps read views with `ts >=` bounds; open-ended queries banned
-- **All LLM via gateway** — public market data only; never a scoring input
+- **All LLM via gateway** — public market data only; never a scoring input; optional Langfuse tracing (`manifests/llm/langfuse_tracing.py`)
 
 ## Data Coverage
 
@@ -42,14 +46,14 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
 
 | Node | Hardware | Role |
 |------|----------|------|
-| `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted) |
-| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot, marketview (pinned) |
-| `pi2` | Pi 3 B+, 1 GB | CPU ingestion fallback |
-| `pi3` | Pi 3 B, 1 GB, USB SSD | Grafana, pg-backup (pinned) |
-| `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB, sentiment, LLM gateway, image builds |
-| `orin1` | Orin Nano, 8 GB, GPU | STT/TTS voice (tainted `gpu=orin:NoSchedule`) |
-| `orin2` | Orin Nano, 8 GB, GPU | Voice + robotics (tainted `gpu=orin:NoSchedule`) |
-| `pi0` | Pi 1 B+, 512 MB | Pi-hole DNS, out-of-cluster watcher |
+| `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana + `openbb-api` (`:6900`) + 9 `local/marketdata-openbb:v2` CronJobs; Kronos ONNX (`:8081`) |
+| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v55`), `marketview` (`v17`) (pinned); floating ingestion |
+| `pi2` | Pi 3 B+, 1 GB | CPU ingestion worker |
+| `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager`, `llm-prometheus` (pinned); floating ingestion |
+| `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB, sentiment, NER, LLM gateway, `arm64` image builds |
+| `orin1` | Orin Nano, 8 GB, GPU | Standalone STT voice (`:8000`, removed from k3s 2026-12-14) |
+| `orin2` | Orin Nano, 8 GB, GPU | Standalone TTS voice (`:8001`, removed from k3s 2026-12-14) |
+| `pi0` | Pi 1 B+, 512 MB | Pi-hole DNS, out-of-cluster watcher (`nodewatch.sh`) |
 
 All nodes on Tailscale mesh (CGNAT: no inbound ports).
 
@@ -82,18 +86,21 @@ python3 ops-tools/audit-job-runs.py
 
 | Command | Description |
 |-------|-------------|
-| `/ask <question>` | Question answered from stored facts (numbers checked) |
+| `/ask <question>` | Question answered from stored facts (numbers checked; Langfuse-traced) |
 | `/stock <symbol>` | Price, trend, score, valuation, news |
-| `/valuation <symbol>` | All 15 intrinsic valuation methods |
+| `/valuation <symbol>` | All 15 intrinsic valuation methods + outlier flags |
+| `/openbb [price\|quote\|news\|profile] <symbol>` | Delayed US market quotes, profiles, and news via OpenBB SDK |
+| `/kronos` | Kronos ONNX model direction read (`minipc:8081`) |
 | `/top <factor> <universe>` | Best by value/quality/growth/momentum/risk |
 | `/multibagger <universe>` | Small, fast-growing, high-return candidates |
 | `/sectors <universe>` | Sector medians + fair-value gap |
-| `/top growth sp500` | Best growth stocks in S&P 500 |
-| `/multibagger sp500` | Multibagger candidates in S&P 500 |
 | `/regime` | Breadth/trend/momentum traffic light |
-| `/world asia` | Asian indices: close, day, 1m, YTD |
+| `/scorecard` | Prediction scorecard (30/91/182d benchmark-relative outcomes) |
+| `/earnings` | Upcoming earnings calendar (watchlist + core top-25) |
+| `/methods [key]` | 34-row valuation & scientific methods catalog |
+| `/calibration` | Factor ICs, archetype returns, and shrunk weights |
+| `/world <region>` | Regional indices: close, day, 1m, YTD |
 | `/sp500` | S&P 500 deep dive |
-| `/valuation PLTR` | All 15 intrinsic valuation methods |
 | `/help` | All commands |
 
 ## Cluster Access

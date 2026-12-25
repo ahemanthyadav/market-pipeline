@@ -11,6 +11,7 @@ Uses: /ask news search (semantic, bot), duplicate-story grouping. Never a scorin
 Only public headline text is sent. Exit 0 when the gateway is down (retried tomorrow — rows stay un-embedded).
 Env: PG*, LLM_BASE_URL, LLM_API_KEY, BATCH (48), PAUSE (s between batches, 35 — gateway embed rpm is 2),
      MAX_BATCHES (60), STORY_SIM (0.86), STORY_HOURS (72).
+Langfuse: LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (Secret langfuse-keys).
 """
 import json
 import os
@@ -20,6 +21,8 @@ import urllib.error
 import urllib.request
 
 import psycopg
+
+from langfuse_tracing import traced_chat, flush
 
 
 def connect():
@@ -47,6 +50,25 @@ def embed(texts):
     vecs = [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
     if not model or len(vecs) != len(texts):
         raise RuntimeError("unavailable: no model name or wrong vector count")
+
+    # --- Langfuse: record the embedding observation -----------------------
+    usage = data.get("usage") or {}
+    traced_chat(
+        messages=[{"role": "user", "content": t[:200]} for t in texts[:5]],
+        model=model.split("/", 1)[-1] if "/" in model else model,
+        max_tokens=0,
+        temperature=0.0,
+        metadata={
+            "input_tokens": usage.get("prompt_tokens", 0),
+            "output_tokens": usage.get("total_tokens", 0),
+            "status_code": 200,
+            "capability": "embed",
+            "batch_size": len(texts),
+            "source": "news-embed",
+        },
+    )
+    # ----------------------------------------------------------------------
+
     return model.split("/", 1)[-1] if "/" in model else model, vecs   # strip any provider prefix
 
 
@@ -171,28 +193,37 @@ def group_stories(conn, sim=0.86, hours=72):
 
 
 def main() -> int:
-    conn = connect()
-    try:
-        done = embed_pending(conn, batch=int(os.environ.get("BATCH", "48")),
-                             pause=float(os.environ.get("PAUSE", "35")),
-                             max_batches=int(os.environ.get("MAX_BATCHES", "60")),
-                             reembed_from=os.environ.get("REEMBED_FROM", "").strip())
-        failed = False
-    except RuntimeError as exc:
-        print(f"EMBED-UNAVAILABLE {str(exc)[:200]}", flush=True)
-        done = getattr(exc, "done", 0)   # batches before the failure are committed — report them
-        failed = True
-    grouped = group_stories(conn, float(os.environ.get("STORY_SIM", "0.86")), int(os.environ.get("STORY_HOURS", "72")))
-    with conn.cursor() as cur:
-        cur.execute("SELECT count(*), count(DISTINCT story_id) FROM headline_embeddings "
-                    "WHERE ts >= now() - interval '1 day'")
-        last_day, stories = cur.fetchone()
-    conn.close()
-    # From 2026-11-23 to 11-26 both embedding models were retired upstream and this job printed
-    # "NEWS-EMBED-OK embedded=0" every night, exit 0. A run that could embed nothing is a failure.
-    status, rc = ("NEWS-EMBED-FAIL", 1) if failed and done == 0 else ("NEWS-EMBED-OK", 0)
-    print(f"{status} embedded={done} grouped={grouped} last_24h={last_day} headlines in {stories} stories"
-          + (" (stopped early: gateway unavailable)" if failed else ""), flush=True)
+    from datetime import datetime, timezone, timedelta
+    IST = timezone(timedelta(hours=5, minutes=30))
+    day = datetime.now(IST).date().isoformat()
+    # --- Langfuse: root span for this news-embed run ---------------------
+    with start_run_trace("news-embed", "embed", day):
+        # -----------------------------------------------------------------
+        conn = connect()
+        try:
+            done = embed_pending(conn, batch=int(os.environ.get("BATCH", "48")),
+                                 pause=float(os.environ.get("PAUSE", "35")),
+                                 max_batches=int(os.environ.get("MAX_BATCHES", "60")),
+                                 reembed_from=os.environ.get("REEMBED_FROM", "").strip())
+            failed = False
+        except RuntimeError as exc:
+            print(f"EMBED-UNAVAILABLE {str(exc)[:200]}", flush=True)
+            done = getattr(exc, "done", 0)   # batches before the failure are committed — report them
+            failed = True
+        grouped = group_stories(conn, float(os.environ.get("STORY_SIM", "0.86")), int(os.environ.get("STORY_HOURS", "72")))
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*), count(DISTINCT story_id) FROM headline_embeddings "
+                        "WHERE ts >= now() - interval '1 day'")
+            last_day, stories = cur.fetchone()
+        conn.close()
+        # From 2026-11-23 to 11-26 both embedding models were retired upstream and this job printed
+        # "NEWS-EMBED-OK embedded=0" every night, exit 0. A run that could embed nothing is a failure.
+        status, rc = ("NEWS-EMBED-FAIL", 1) if failed and done == 0 else ("NEWS-EMBED-OK", 0)
+        print(f"{status} embedded={done} grouped={grouped} last_24h={last_day} headlines in {stories} stories"
+              + (" (stopped early: gateway unavailable)" if failed else ""), flush=True)
+    # --- Langfuse: flush traces before exit ------------------------------
+    flush()
+    # ---------------------------------------------------------------------
     return rc
 
 
