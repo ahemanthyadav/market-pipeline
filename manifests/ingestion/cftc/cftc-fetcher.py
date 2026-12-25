@@ -1,11 +1,12 @@
 """Daily CFTC Commitments of Traders (COT) fetcher via OpenBB SDK (cftc provider, no API key).
 
-Fetches COT positions for key futures markets and writes one row per
-(market_code, ts, position_type) into capital_flows. Idempotent DELETE+INSERT
-per (flow_type, direction, segment, ts). Runs 23:35 PT. CFTC data is free,
-no API key required.
+Fetches COT non-commercial positioning for key futures markets and writes
+idempotent DELETE+INSERT rows into capital_flows (flow_type='cftc_cot',
+direction='long'|'short', segment=<contract_market_name>, ts=<report_date>).
+Runs 23:35 PT on minipc (local/marketdata-openbb). CFTC data is free, no API key.
 
-Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE. Exit 1 only if zero rows written.
+Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE, CFTC_WEEKS (default 52).
+Exit 1 only if zero rows written.
 """
 
 import os
@@ -18,9 +19,11 @@ from openbb.package.cftc import ROUTER_cftc
 
 from mdjob import run_main
 
-# CFTC contract market codes for key futures markets.
-# 088691 = WTI Crude Oil, 023661 = Gold, 089691 = Natural Gas, 085691 = Corn
-MARKET_CODES = ["088691", "023661", "089691", "085691"]
+# Verified CFTC contract market codes:
+# 067651 = WTI Crude, 088691 = Gold, 13874A = E-Mini S&P 500,
+# 002602 = Corn, 023651 = Henry Hub Natural Gas
+MARKET_CODES = ["067651", "088691", "13874A", "002602", "023651"]
+WEEKS_KEEP = int(os.environ.get("CFTC_WEEKS", "52"))
 
 
 def fetch_latest() -> dict:
@@ -36,30 +39,34 @@ def fetch_latest() -> dict:
             continue
         if not result or not result.results:
             continue
-        for row in result.results:
+        recent = result.results[-WEEKS_KEEP:] if WEEKS_KEEP > 0 else result.results
+        for row in recent:
             rdate = getattr(row, "date", None) or getattr(row, "report_date", None)
             if rdate is None:
                 continue
-            if isinstance(rdate, date):
-                ts = rdate.isoformat()
-            else:
-                ts = str(rdate)[:10]
-            segment = getattr(row, "cftc_contract_market_code_quotes", code) or code
-            # Non-commercial (speculator) long/short positions.
-            for ptype, attr in (("long", "non_comm_positions_long"),
-                                ("short", "non_comm_positions_short")):
-                val = getattr(row, attr, None)
-                if val is None:
-                    # Fall back to asset_manager positions if available
-                    val = getattr(row, f"asset_manager_positions_{ptype}", None)
+            ts = rdate.isoformat() if isinstance(rdate, date) else str(rdate)[:10]
+            segment = (
+                getattr(row, "contract_market_name", None)
+                or getattr(row, "commodity", None)
+                or code
+            )
+            segment = str(segment).strip() or code
+            for ptype, attrs in (
+                ("long", ("non_commercial_positions_long_all", "non_comm_positions_long", "asset_manager_positions_long")),
+                ("short", ("non_commercial_positions_short_all", "non_comm_positions_short", "asset_manager_positions_short")),
+            ):
+                val = None
+                for attr in attrs:
+                    val = getattr(row, attr, None)
+                    if val is not None:
+                        break
                 if val is None:
                     continue
                 try:
                     amount = float(val)
                 except (TypeError, ValueError):
                     continue
-                key = (code, ts, ptype)
-                rows[key] = (code, ts, ptype, amount, segment)
+                rows[(code, ts, ptype)] = (code, ts, ptype, amount, segment)
     return rows
 
 
@@ -73,17 +80,18 @@ def write_rows(rows: dict) -> int:
     written = 0
     with conn:
         with conn.cursor() as cur:
-            for (code, ts, ptype), (c, t, pt, amount, segment) in rows.items():
+            for (_code, _ts, _ptype), (_c, t, pt, amount, segment) in rows.items():
+                ftype = f"cftc_cot_{pt}"
                 cur.execute(
                     "DELETE FROM capital_flows "
-                    "WHERE flow_type = %s AND direction = %s AND segment = %s AND ts = %s",
-                    ("cftc_cot", pt, segment, t),
+                    "WHERE flow_type = %s AND segment = %s AND ts = %s",
+                    (ftype, segment, t),
                 )
                 cur.execute(
                     "INSERT INTO capital_flows "
                     "(flow_type, direction, ts, amount, segment) "
                     "VALUES (%s, %s, %s, %s, %s)",
-                    ("cftc_cot", pt, t, amount, segment),
+                    (ftype, pt, t, amount, segment),
                 )
                 written += 1
     conn.close()
@@ -102,5 +110,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    from mdjob import run_main   # one job_runs row per execution; never fails the job
     sys.exit(run_main("cftc-fetcher", main))

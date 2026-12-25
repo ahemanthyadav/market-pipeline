@@ -1,14 +1,12 @@
-"""Daily FINRA equity fetcher via OpenBB SDK (finra provider, no API key).
+"""Daily FINRA short-interest fetcher via OpenBB SDK (finra provider, no API key).
 
-Fetches FINRA equity security profiles and writes one row per
-(symbol, ts) into stock_fundamentals with metric='finra_profile'.
-Idempotent DELETE+INSERT per (symbol, ts, metric, source).
-Runs 23:40 PT. FINRA data is free, no API key required.
+Fetches bi-weekly FINRA short interest (current_short_position, days_to_cover)
+for key US equities and writes idempotent DELETE+INSERT rows into
+stock_fundamentals with source='finra'. Runs 23:40 PT on minipc
+(local/marketdata-openbb). FINRA data is free, no API key required.
 
-Note: FINRA equity lookups can be unreliable; the job logs WARN and
-succeeds on partial coverage, fails only if zero rows written.
-
-Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE. Exit 1 only if zero rows written.
+Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE, FINRA_PERIODS (default 12).
+Exit 1 only if zero rows written.
 """
 
 import os
@@ -21,37 +19,42 @@ from openbb.package.finra import ROUTER_finra
 
 from mdjob import run_main
 
-# Major US tickers to fetch FINRA profiles for.
 TICKERS = ["AAPL", "MSFT", "GOOGL", "AMZN", "TSLA", "META", "NVDA", "JPM", "V", "JNJ"]
+PERIODS_KEEP = int(os.environ.get("FINRA_PERIODS", "12"))
 
 
 def fetch_latest() -> dict:
-    """Return {(symbol, ts): (symbol, ts, value, filing_published_at)}."""
+    """Return {(symbol, ts, metric): (symbol, ts, metric, value, filing_published_at)}."""
     cr = CommandRunner()
     router = ROUTER_finra(command_runner=cr)
-    equity_router = router.equity
+    shorts_router = router.equity.shorts
     rows = {}
     for ticker in TICKERS:
         try:
-            result = equity_router.profile(symbol=ticker)
+            result = shorts_router.short_interest(symbol=ticker)
         except Exception as exc:  # noqa: BLE001
             print(f"WARN {ticker} failed: {exc}", flush=True)
             continue
         if not result or not result.results:
             continue
-        for profile in result.results:
-            # Use latest_action_date or today as the ts.
-            ts = getattr(profile, "updated_date", None) or getattr(
-                profile, "report_date", None
-            )
-            if ts is None:
+        recent = result.results[-PERIODS_KEEP:] if PERIODS_KEEP > 0 else result.results
+        for item in recent:
+            sdate = getattr(item, "settlement_date", None)
+            if sdate is None:
                 continue
-            if isinstance(ts, date):
-                t_str = ts.isoformat()
-            else:
-                t_str = str(ts)[:10]
-            key = (ticker, t_str)
-            rows[key] = (ticker, t_str, 1, t_str)
+            t_str = sdate.isoformat() if isinstance(sdate, date) else str(sdate)[:10]
+            for metric, attr in (
+                ("finra_short_position", "current_short_position"),
+                ("finra_days_to_cover", "days_to_cover"),
+            ):
+                val = getattr(item, attr, None)
+                if val is None:
+                    continue
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    continue
+                rows[(ticker, t_str, metric)] = (ticker, t_str, metric, num, t_str)
     return rows
 
 
@@ -65,17 +68,17 @@ def write_rows(rows: dict) -> int:
     written = 0
     with conn:
         with conn.cursor() as cur:
-            for (symbol, ts), (s, t, value, fp_date) in rows.items():
+            for (_symbol, _ts, _metric), (s, t, metric, value, fp_date) in rows.items():
                 cur.execute(
                     "DELETE FROM stock_fundamentals "
                     "WHERE symbol = %s AND ts = %s AND metric = %s AND source = %s",
-                    (s, t, "finra_profile", "finra"),
+                    (s, t, metric, "finra"),
                 )
                 cur.execute(
                     "INSERT INTO stock_fundamentals "
                     "(symbol, ts, metric, value, source, filing_published_at) "
                     "VALUES (%s, %s, %s, %s, %s, %s)",
-                    (s, t, "finra_profile", value, "finra", fp_date),
+                    (s, t, metric, value, "finra", fp_date),
                 )
                 written += 1
     conn.close()
@@ -84,7 +87,7 @@ def write_rows(rows: dict) -> int:
 
 def main() -> int:
     rows = fetch_latest()
-    print(f"fetched {len(rows)}/{len(TICKERS)} tickers", flush=True)
+    print(f"fetched {len(rows)} FINRA short-interest rows/{len(TICKERS)} tickers", flush=True)
     if not rows:
         print("ERROR: zero rows fetched", flush=True)
         return 1
@@ -94,5 +97,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    from mdjob import run_main   # one job_runs row per execution; never fails the job
     sys.exit(run_main("finra-fetcher", main))

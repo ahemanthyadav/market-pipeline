@@ -2,11 +2,11 @@
 
 > **Purpose:** one place that answers "what does each machine do, what breaks if it dies, and what must I
 > never do to it". Detail stays in the linked docs; this file is the index per node.
-> **Last verified: 2026-12-14** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2 Ready against k3s-cp. Orins removed from k3s 2026-12-14; run voice-services standalone (no k3s), DOWN since 2026-11-27 power cut. **55 CronJobs, none suspended**; `pipeline_heartbeat` 16/16 feeds `fresh`.
-> **Not re-verified 2026-11-15:** TX2 fixed config (TX2 disk WAS checked later that day: eMMC 60%, SSD 16%; the earlier "SSH auth failed" was a wrong SSH user — §5),
-> per-Pi thermal detail, pi1 24 h power acceptance.
-> The 2026-10-20 pi2 findings below still stand (reboot ~01:56 UTC, cause unknown, no journal trace; case removed
-> 04:34 UTC, baseline 51.5 °C; persistent journald enabled on pi1+pi2).
+> **Last verified: 2026-12-25** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2 Ready against k3s-cp. Orins removed from k3s 2026-12-14; run voice-services standalone (no k3s). **47 CronJobs** in manifests (45 live: 36 core + 9 OpenBB on `minipc` via `local/marketdata-openbb:v2`; `sdmx`/`edgar` staged in `v17` manifests).
+> **2026-12-22 workload rebalance:** Grafana moved pi3 → minipc/N100; Telegram bot moved pi2 → pi1; alertmanager + llm-prometheus moved pi2 → pi3; NVIDIA device plugin daemonset removed (Pi 3s have no GPU). Persistent journald enabled on pi1/pi2/pi3. Cluster ping monitor runs every 5 min on minipc with Telegram alerts to the owner chat.
+> **TX2:** root disk cleaned 95% → 87% (2026-12-22). k3s-agent manually stopped 18:29 EST during disk cleanup, restarted 18:37 EST; node Ready again.
+> **pi1/pi3:** both recovered from Dec 21 brownout/outage; loads now 0.32 / 0.52 (down from 16–20 crash levels). PSU replacement **declined by user** — brownout risk remains if load climbs.
+> Not re-verified: per-Pi thermal detail, TX2 fixed config re-verification (ops manual §2 still to do).
 > No IP addresses here (AGENTS.md rule 8): node names only; real values live in the gitignored `.hosts.env`.
 
 ## 1. At a glance
@@ -14,10 +14,10 @@
 | Node | Hardware | In k3s? | Primary job | Pinned workloads | If it dies |
 |---|---|---|---|---|---|
 | **pi0** | Pi 1 B+, 512 MB, SD | **No** | LAN DNS (Pi-hole + unbound), out-of-cluster watcher | none (not a k8s node) | LAN ad-block DNS gone; the dead-man's switch goes silent |
-| **k3s-cp** (node `minipc`, N100 bare metal) | N100 mini PC, 4 cores / 16 GB shared with Coolify (Docker), amd64 | **Control plane** | k3s server (API, scheduler, datastore, CoreDNS) | none (tainted `CriticalAddonsOnly=true:NoExecute`) | Cluster loses API; restore from k3s control-plane backup (ops manual §9) |
-| **pi1** | Pi 3 B, 1 GB, 233 GB SSD | Worker | Telegram bot + marketview host; general ingestion pool | `telegram-bot`, `telegram-digest`, `telegram-alerts`, `marketview` | Bot stops answering; digest/alerts not sent; unpinned jobs land on pi3/orin2. Power supply replaced 2026-10-14; 24h acceptance PASSED 2026-10-20 — item CLOSED (tracker §1). |
-| **pi2** | Pi 3 B+, 1 GB | Worker (after control-plane move) | CPU jobs fallback; formerly the control plane | none (was cordoned) | Unpinned jobs land here if image imported; pi2 no longer holds cluster API (see §4) |
-| **pi3** | Pi 3 B, 1 GB, SSD | Worker | Grafana, backups, general ingestion pool | `grafana`, `pg-backup`, `restore-drill` (Job) | No dashboards, no nightly dump; unpinned jobs land on pi1/orin2 |
+| **k3s-cp** (node `minipc`, N100 bare metal) | N100 mini PC, 4 cores / 16 GB shared with Coolify (Docker), amd64 | **Control plane** | k3s server (API, scheduler, datastore, CoreDNS) + host `kronos-inference` (`:8081`) | `grafana`, plus 9 OpenBB CronJobs (`local/marketdata-openbb:v2`, amd64, via `CriticalAddonsOnly` toleration) | Cluster loses API + Grafana + OpenBB fetchers; restore from k3s control-plane backup (ops manual §9) |
+| **pi1** | Pi 3 B, 1 GB, 233 GB SSD | Worker | Telegram bot + marketview host; general ingestion pool | `telegram-bot`, `telegram-digest`, `telegram-alerts`, `marketview` | Bot stops answering; digest/alerts not sent; unpinned jobs land on pi3/orin2. PSU replacement **declined by user 2026-12-22** — brownout risk remains if load climbs (current load 0.32, mem ~500 MB avail). Power supply replaced 2026-10-14; 24h acceptance PASSED 2026-10-20. Persistent journald enabled 2026-12-22. |
+| **pi2** | Pi 3 B+, 1 GB | Worker (after control-plane move) | CPU jobs fallback; formerly the control plane | none (uncordoned 2026-12-22; runs llm-redis 2x + minio) | Unpinned jobs land here if image imported; pi2 no longer holds cluster API (see §4) |
+| **pi3** | Pi 3 B, 1 GB, SSD | Worker | pg-backup + alertmanager + llm-prometheus; general ingestion pool | `pg-backup` (**Recovered 2026-12-22** — was NotReady since 2026-12-21 06:51 UTC; shared power path with pi1 down 07:31), `alertmanager`, `llm-prometheus` | Grafana moved to minipc/N100 2026-12-22 (freed ~300 MB). Unpinned jobs land on pi1/pi2. Persistent journald enabled 2026-12-22. PSU replacement **declined by user 2026-12-22**. |
 | **tx2** (`ahytx2-desktop`) | Jetson TX2, 7.7 GB, eMMC + 224 GB SSD | Worker (tainted `gpu=true`) | **The database**, NLP jobs, LLM gateway, image build host | `timescaledb`, `llm-gateway` (ns `llm`), `sentiment-scorer`, `headline-ner` | **Every pipeline write fails** (DB down); data is safe on the Retain PV |
 | **orin1** | Jetson Orin Nano, 8 GB, 932 GB SSD, 1×GPU | **Standalone** (not in k3s) | **STT standalone** (whisper.cpp GPU on port 8000) | Native `whisper-server` via systemd | **DOWN since 2026-11-27 power cut** |
 | **orin2** | Jetson Orin Nano, 8 GB, 476 GB SSD, 1×GPU | **Standalone** (not in k3s) | **TTS standalone** (Piper GPU on port 8001) | Docker + `--runtime=nvidia` via systemd | **DOWN since 2026-11-27 power cut** |
@@ -100,12 +100,13 @@ the workspace `hardware/ROADMAP.md` + `hardware/CONTROL-PLANE-MIGRATION.md`.
 - **Live 2026-11-16:** Ready worker against k3s-cp. `America/Los_Angeles` TZ — the CronJob controller's timezone
   (see §3.1) now runs on k3s-cp.
 
-### pi3 — Grafana + backups + ingestion worker
-- **Pinned:** `grafana` Deployment (tailnet-only; dashboards + the Telegram alert rules), CronJob `pg-backup`
-  (01:30; dumps to a hostPath on pi3's SSD), the `restore-drill` Job (backups live on pi3's SSD).
+### pi3 — pg-backup + alertmanager + llm-prometheus + ingestion worker
+- **Pinned:** CronJob `pg-backup` (01:30; dumps to a hostPath on pi3's SSD), the `restore-drill` Job
+  (backups live on pi3's SSD), `alertmanager` Deployment, `llm-prometheus` Deployment.
+  **Grafana moved to minipc/N100 on 2026-12-22** (freed ~300 MB on pi3; Grafana now runs on the amd64 16 GB control-plane node).
 - **Unpinned jobs:** a valid landing zone for all 31 floating CronJobs (§3.1) as long as the image is imported here.
   Since 2026-11-19 orin2 is GPU-only (tainted `gpu=orin:NoSchedule`), floating work no longer lands on orin2 — pi3 is a
-  primary landing zone alongside pi1 and pi2. pi3 keeps the Grafana + backup roles and holds the rollback image set
+  primary landing zone alongside pi1 and pi2. pi3 keeps the pg-backup role and holds the rollback image set
   (`marketdata-data` v1–v8, `marketdata-light:v1`, `telegram-digest` v34/v37/v42, `timescaledb`).
 - **Responsibility:** the node-side copy of the DB dumps. `pg-backup` ran on schedule 2026-11-15 01:50 PST
   (`marketdata-2026-11-15.dump`, 539 MiB, `.sha256` sidecar at 01:52) — 28 dump files retained on the SSD.
@@ -115,10 +116,10 @@ the workspace `hardware/ROADMAP.md` + `hardware/CONTROL-PLANE-MIGRATION.md`.
   `/var/lib/market-data/backups` hostPath the backup pods mount) — a fast-path restore landing zone independent of the workstation copy.
 - **Host jobs:** node-stats logger — was broken (empty `stats.csv`, empty crontab); root cron added 2026-10-11 (AR-12).
   Throttle flags `0x50000` (since boot, none live) on 2026-10-11.
-- **Power:** its own supply since ~02:30 UTC 2026-10-12; review PASS — `0x0`, 0 `dmesg` undervoltage events, and it held through the
-  first scheduled 170 MB `pg-backup` write at 08:30 UTC (the trigger that coincided with its network drop on 10-11) (tracker §1).
-- **Live 2026-11-15:** up 28 d 13 h, load 0.37/0.42/0.43, 905 MiB RAM (464 MiB available), `throttled=0x0`,
-  `/` at 9 % (20 G of 229 G).
+- **Power:** its own supply since ~02:30 UTC 2026-10-12; review PASS — `0x0`, 0 `dmesg` undervoltage events. PSU replacement **declined by user 2026-12-22** — brownout risk remains if load climbs above ~15 (current load 0.52).
+- **Also holds:** k3s control-plane backups (7 nightly archives). Persistent journald enabled 2026-12-22.
+- **Live 2026-12-22:** up 16+ h, load 0.52/0.41/0.38, 905 MiB RAM (~347 MiB used, ~558 MiB available), `throttled=0x0`,
+  temp 37.6°C, `/` at 12 % (25 G of 229 G). Recovered from Dec 21 outage (was NotReady since 2026-12-21 06:51 UTC).
 
 ### k3s-cp — control plane (N100 bare metal, node `minipc`)
 - **Does:** k3s server — API on :6443, scheduler, controllers, datastore (kine/`state.db`), CoreDNS.
@@ -227,13 +228,12 @@ names only — the prediction scorecard recorded **0 Indian snapshots** (662 a d
 Pacific (`manifests/_common/sessions.py`); **do not move a price-writer schedule into another market's pre-open
 without re-testing that market's latest bar.**
 
-**All 55 CronJobs are unsuspended** (`spec.suspend: false` on every one, verified 2026-11-15) — including
-`nse-fundamentals`, whose "suspended until the first backfill completes" note in the ops manual §3 is **stale**.
+**47 CronJobs in `manifests/`** (45 live on 2026-12-25: `sdmx-fetcher` and `edgar-fetcher` staged in `v17` manifests; `nse-fundamentals` unsuspended since 2026-11-15).
 
 ### 3.1 Kubernetes CronJobs — which node runs each
 
 A CronJob is *pinned* when its manifest has a `nodeSelector`; otherwise it floats and the scheduler picks a worker that
-has the image. **5 pinned + 31 floating.** Images are node-local (`imagePullPolicy: Never`, no registry — AGENTS.md
+has the image. **14 pinned + 33 floating = 47 CronJobs in `manifests/`.** Images are node-local (`imagePullPolicy: Never`, no registry — AGENTS.md
 rule 6), so a floating job only works on a node that has imported its image.
 
 | Node | CronJobs it runs | How |
@@ -241,9 +241,9 @@ rule 6), so a floating job only works on a node that has imported its image.
 | **tx2** | `sentiment-scorer` `15 0 * * *`, `headline-ner` `45 0 * * *` | pinned (`hardware: gpu` + toleration) |
 | **pi3** | `pg-backup` `30 1 * * *` | pinned (`kubernetes.io/hostname: pi3`; dumps live on its SSD) |
 | **pi1** | `telegram-digest` `0 8 * * *` (IST), `telegram-alerts` `45 2 * * *` | pinned (`pi1`) |
-| **k3s-cp** | none | tainted `CriticalAddonsOnly=true:NoExecute` — no workloads schedule here |
-| **orin1 / orin2** | none | **Removed from k3s** (2026-12-14); now standalone systemd + Docker voice services, DOWN since 2026-11-27 power cut |
-| **pi1 or pi3 or pi2** | the 31 floating jobs below | valid landing zones (image must be imported) — floating work runs on pi1/pi2/pi3 only |
+| **k3s-cp (`minipc`)** | 9 OpenBB CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) | pinned (`kubernetes.io/hostname: minipc` + `CriticalAddonsOnly` toleration; `local/marketdata-openbb:v2`, amd64, 512Mi/2Gi) |
+| **orin1 / orin2** | none | **Removed from k3s** (2026-12-14); now standalone systemd + Docker voice services |
+| **pi1 or pi3 or pi2** | the 34 floating jobs (`arm64`) | valid landing zones (image must be imported) — floating work runs on pi1/pi2/pi3 only |
 | **pi0** | none | not a k3s node |
 
 Pinned jobs, last scheduled (UTC, 2026-11-16): sentiment-scorer 08:15 · headline-ner 08:45 · pg-backup 09:30
@@ -281,7 +281,7 @@ Pinned jobs, last scheduled (UTC, 2026-11-16): sentiment-scorer 08:15 · headlin
 | research-watcher | `0 13 * * 1` | 12-09 21:00 | pi3 (last run; next due Mon) |
 | universe-refresh | `0 9 * * 0` | 12-14 17:00 | pi2 |
 | intraday-fetcher | `10 * * * *` (hourly) | 12-14 19:10 | pi2 |
-| factors-fetcher | `0 11 2 * *` | 12-02 19:00 | pi2 |
+| factors-fetcher | `0 11 * * 1` | 12-02 19:00 | pi2 |
 | membership-history | `30 11 2 * *` | 12-02 19:30 | pi2 |
 | fdi-watch | `0 9 1 * *` (monthly) | 12-01 17:00 | pi2 |
 | stock-fundamentals | `0 6 * * 6` | 12-14 14:00 | pi2 |
@@ -292,7 +292,8 @@ The weekly/monthly jobs (`accuracy-check`, `earnings-calendar`, `research-watche
 rather than the schedule age to spot a genuinely missed run.
 
 Non-CronJob workloads: `timescaledb` StatefulSet (tx2), `llm-gateway` Deployment (tx2, namespace `llm`),
-`grafana` Deployment (pi3), `telegram-bot` Deployment (pi1), `marketview` Deployment (pi1).
+`grafana` Deployment (minipc), `telegram-bot` Deployment (pi1), `marketview` Deployment (pi1),
+`alertmanager` + `llm-prometheus` Deployments (pi3, namespace `llm`).
 One-off Jobs (manual): `restore-drill` (pi3), `timescaledb-schema` (floating), backfills (floating), GPU smoke test (tx2).
 
 ### 3.2 Host-level cron and timers — outside k3s (root crontab unless noted)
@@ -325,28 +326,16 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
 - **Single image source of truth is now three nodes** (pi1, pi2, pi3). Every data/light image cycle must be imported on
   **all three**, or floating jobs start failing with `ErrImageNeverPull` on whichever node the scheduler picks.
 
-## 5. Current state (live check 2026-12-14)
+## 5. Current state (live check 2026-12-25)
 
-- **Nodes (2026-12-14):** k3s-cp (node `minipc`, N100 bare metal) is the control plane, Ready, tainted `CriticalAddonsOnly=true:NoExecute`;
-  workers pi1/pi2/pi3/tx2 Ready against k3s-cp (`K3S_URL` repointed from pi2 to k3s-cp); orin1/orin2 **removed from k3s (2026-12-14), now standalone systemd+Docker voice services, DOWN since 2026-11-27 power cut**;
-  pi0 up but not a k3s node.
-  Versions: server k3s-cp v1.37.2+k3s1 (since 2026-11-26); agents pi1/pi2/pi3 v1.37.2 (same day); orin1/orin2 — k3s agent removed (standalone); tx2 pinned v1.35.3+k3s1 (cgroup v1).
-- **CronJobs: all 36 active, none suspended**, no failed or pending pods.
-- **Data freshness:** `pipeline_heartbeat` — **16/16 feeds `fresh`** (fx, yields, fred_rates, fiidii_flows, intraday, rbi,
-  news_staging, sentiment, nse_indices, stock_prices, stock_scores, stock_fundamentals, ta_indicators, yfinance_batch,
-  llm_narrative, llm_gateway).
-- **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (pi3), `telegram-bot` (pi1), `marketview` (pi1),
-  `llm-gateway` (tx2, ns `llm`). **Orin voice services:** `stt-service` (orin1:8000), `tts-service` (orin2:8001) — **standalone systemd+Docker, DOWN since 2026-11-27 power cut**.
-- **Backups:** `marketdata-2026-11-15.dump` (539 MiB) + `.sha256` sidecar on pi3's SSD; 28 dumps retained. The
-  workstation copy (`ops-tools/pull-backups.py`) and an off-site copy are still open (tracker §1, AR-11).
-- **Host-level:** pi0 load 1.57 (Pi-hole serving), pi1 `throttled=0x0` load 0.73, pi2 `throttled=0x80000` (soft-temp flag
-  only) load 0.50, pi3 `throttled=0x0` load 0.37. pi1/pi3 disk at 8 % / 9 %.
-- **Telegram bot** on `telegram-digest:v47` (ADR 0012); `marketview` on `marketview:v16`.
-- **Not re-verified 2026-12-14:** TX2 fixed config only (ops manual §2 re-verification still to do). All agent
-  repoints (pi1, pi2, pi3, tx2 → k3s-cp) completed and verified Ready; orin1/orin2 k3s agent removed (standalone).
-- **Not re-verified:** per-Pi thermal detail, pi1 24 h power acceptance, orin1/orin2 host state (no SSH alias, DOWN since 2026-11-27 power cut).
-- **Prior event (context, 2026-10-18/20):** site-wide mains power loss 2026-10-18 ~05:55–06:20 UTC (all five machines
-  rebooted); pi2 rebooted again 2026-10-20 ~01:56 UTC, cause unknown. Both recovered on their own.
+- **Nodes (2026-12-25):** k3s-cp (node `minipc`, N100 bare metal) is the control plane, Ready, tainted `CriticalAddonsOnly=true:NoExecute`;
+  workers pi1/pi2/pi3/tx2 Ready against k3s-cp; orin1/orin2 **removed from k3s (2026-12-14)**, standalone systemd+Docker voice services;
+  pi0 up (not a k3s node).
+  Versions: server k3s-cp v1.37.2+k3s1; agents pi1/pi2/pi3 v1.37.2; tx2 pinned v1.35.3+k3s1 (cgroup v1).
+- **CronJobs (47 CronJobs in `manifests/`):** 45 live in cluster — 36 core + **9 OpenBB CronJobs live on `minipc`** (`local/marketdata-openbb:v2`, 9/9 live canaries passed 2026-12-25); `sdmx-fetcher` + `edgar-fetcher` staged in `v17` manifests.
+- **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (`grafana/grafana:12.2.0`, minipc), `telegram-bot` (`local/telegram-digest:v55`, pi1), `marketview` (`local/marketview:v17`, pi1),
+  `llm-gateway` (tx2, ns `llm`), `alertmanager` (pi3, ns `llm`), `llm-prometheus` (pi3, ns `llm`).
+- **Open incident:** 2026-12-24 Pi memory cascade (no DB dump since 12-19, news chain stale since 12-20; `fetch-data` deleted — see incident doc §4b/§5; remaining fixes F6–F10 need owner go-ahead — `incident-2026-12-24-fetch-data-memory-cascade.md`).
 
 ## 6. Keeping this file true
 

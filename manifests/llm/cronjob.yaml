@@ -52,6 +52,18 @@ spec:
                       key: api-key
                 - name: LLM_CAPABILITY
                   value: fast-json
+                - name: LANGFUSE_PUBLIC_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: langfuse-keys
+                      key: public-key
+                - name: LANGFUSE_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: langfuse-keys
+                      key: secret-key
+                - name: LANGFUSE_BASE_URL
+                  value: https://us.cloud.langfuse.com
               resources:
                 requests: {memory: 64Mi, cpu: 50m}
                 limits: {memory: 256Mi, cpu: 250m}
@@ -114,6 +126,18 @@ spec:
                     secretKeyRef:
                       name: llm-gateway-key
                       key: api-key
+                - name: LANGFUSE_PUBLIC_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: langfuse-keys
+                      key: public-key
+                - name: LANGFUSE_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: langfuse-keys
+                      key: secret-key
+                - name: LANGFUSE_BASE_URL
+                  value: https://us.cloud.langfuse.com
                 # ADR 0024 amendment 2026-10-20: 0.86 only caught near-duplicates (49/1651 grouped).
                 # Measured NN-distance distribution + pair review: 0.10-0.16 band is same-story rewrites,
                 # 0.20+ unvalidated. 0.82 = cosine distance 0.18. Re-tune only with a fresh pair review.

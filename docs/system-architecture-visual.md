@@ -28,7 +28,7 @@ flowchart LR
 
     subgraph K8S["k3s cluster · market-data namespace · Tailscale-only perimeter"]
         direction TB
-        JOBS[("55 CronJobs + 2 Deployments<br/>fetchers · scorers · screener · telegram")]
+        JOBS[("48 CronJobs + 2 Deployments<br/>fetchers · scorers · screener · telegram")]
         TSDB[("TimescaleDB 2.30.1-pg16<br/>single instance · TX2 sda4 SSD")]
         GRAF["Grafana 12<br/>pi3 · 6 dashboards · 3 alert rules"]
         TGB[("Telegram<br/>digest CronJob + two-way listener<br/>pinned pi1")]
@@ -361,18 +361,19 @@ flowchart LR
     STORE -. "restore source if containerd store is lost<br/>(incident 2026-10-18 — never prune-all)" .- TX2
 ```
 
-**Live images on TX2 (2026-10-31, after pruning):**
+**Live images (verified 2026-12-25):**
 
 | Image | Node(s) | Used by |
 |-------|---------|---------|
-| `local/marketdata-light:v1` | TX2 + pi1/pi3 | headline-ner, sentiment-scorer (TX2 only via taint), rbi-fetcher, factors-fetcher, news-fetcher, etc. |
-| `local/marketdata-data:v11` | pi1/pi2/pi3 (+ tarball on TX2) | all unpinned CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, screener chain, fundamentals, metrics, report, valuation, ...) |
-| `local/marketdata-ml:v1` | TX2 | sentiment-scorer (GPU taint path) |
+| `local/marketdata-light:v2` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health, etc. |
+| `local/marketdata-data:v14`–`v15` (`v17` in manifests) | pi1/pi2/pi3 (+ tarball on TX2) | floating arm64 CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, screener chain, fundamentals, metrics, report, valuation, ta-compute, ml1/ml3, sdmx/edgar) |
+| `local/marketdata-openbb:v2` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) |
+| `local/marketdata-ml:v2` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
-| `local/marketview:v14` | pi1 | marketview web app |
-| `local/telegram-digest:v37` | pi1 | telegram-bot, telegram-digest, telegram-alerts |
+| `local/marketview:v17` | pi1 | marketview web app (`/ideas` + Kronos overlay) |
+| `local/telegram-digest:v55` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`/openbb` + `/kronos`) |
 | `timescale/timescaledb:2.30.1-pg16` | TX2 | TimescaleDB StatefulSet |
-| `grafana/grafana:12.2.0` | pi3 | Grafana |
+| `grafana/grafana:12.2.0` | minipc | Grafana (11 provisioned dashboards) |
 
 All images: `imagePullPolicy: Never` → a missing tarball is immediately visible, never a slow mysterious pull.
 
@@ -382,7 +383,7 @@ All images: `imagePullPolicy: Never` → a missing tarball is immediately visibl
 
 | From → To | TimescaleDB | Grafana | Telegram | LLM gateway | External feed | k8s API |
 |-----------|-------------|---------|----------|-------------|---------------|---------|
-| **Fetchers** (55 CronJobs) | WRITE (DELETE+INSERT own rows) | — | — | — | READ (pull) | schedule only |
+| **Fetchers** (48 CronJobs) | WRITE (DELETE+INSERT own rows) | — | — | — | READ (pull) | schedule only |
 | **ta-compute** | READ prices → WRITE indicators | — | — | — | — | — |
 | **sentiment-scorer** | READ headlines → WRITE sentiment | — | — | — | — | TX2-only |
 | **headline-ner** | READ headlines → WRITE entities/events | — | — | — | — | TX2-only |
@@ -403,8 +404,10 @@ All images: `imagePullPolicy: Never` → a missing tarball is immediately visibl
 | **Admin** | READ-ONLY via psql | — | — | — | — | WRITE (kubectl apply) |
 
 **Security boundaries (AR-8 roles):**
-- `postgres` — pipeline jobs + schema Job (full DDL/DML on public tables)
+- `postgres` — schema Job, `pg-backup`, `restore-drill` (owner DDL/DML)
+- `pipeline_rw` — pipeline fetcher CronJobs (DML-only: SELECT/INSERT/UPDATE/DELETE, no DDL)
 - `grafana_ro` — SELECT on all tables + future via default privileges; `default_transaction_read_only=on`
+- `openbb_ro` — read-only SELECT access for Admin WS OpenBB Terminal / SQLAlchemy exploration
 - `telegram_app` — SELECT all + INSERT/UPDATE/DELETE on `watchlist`/`bot_users` only
 
 ---

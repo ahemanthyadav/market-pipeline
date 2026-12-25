@@ -17,7 +17,7 @@ Read before cluster mutations: `docs/market-data-pipeline-operations-manual.md`
 
 1. **Working directory** — run everything from `marketdata/`. Export
    `KUBECONFIG=~/.kube/pi-cluster.yaml` before any kubectl in a new shell.
-2. **k3s-cp is the control plane** (N100 mini PC, bare-metal Ubuntu, Kubernetes node name `minipc`, amd64, tainted `CriticalAddonsOnly=true:NoExecute`; shares the host with an experiments-only Coolify — production SaaS is on pve2). Never restart more than one agent at a time; if load > 3 sustained, follow §8 cool-down first.
+2. **k3s-cp is the control plane** (N100 mini PC, bare-metal Ubuntu, Kubernetes node name `minipc`, amd64, tainted `CriticalAddonsOnly=true:NoExecute`; shares the host with an experiments-only Coolify — production SaaS is on pve2; also runs pinned `grafana` and the 9 `local/marketdata-openbb` amd64 CronJobs via explicit `CriticalAddonsOnly` toleration). Never restart more than one agent at a time; if load > 3 sustained, follow §8 cool-down first.
 3. **TX2 fixed config is load-bearing** (agent flags, containerd fragment,
    iptables wrappers — §2). Never "clean up" or apt-upgrade without §8 re-verification.
 4. **Data invariants**: fetchers DELETE+INSERT only their own `(key, ts)` rows —
@@ -26,10 +26,14 @@ Read before cluster mutations: `docs/market-data-pipeline-operations-manual.md`
    `00:00 UTC` on the trade date (ADR 0013).
 5. **PV `timescaledb-tx2-ssd` is Retain** — deleting the PVC keeps data on sda4,
    but never delete the `timescaledb` StatefulSet/PVC/PV casually.
-6. **No registry by design**: images are `local/*` with `imagePullPolicy: Never`,
-   built on TX2, distributed as tarballs via `ops-tools/`. Any fetcher code change
-   = tag bump in `cronjob.yaml` + full §6 cycle + tarball to
-   `/mnt/tx2-ssd/image-tarballs/` with `SHA256SUMS.all` regenerated.
+6. **No registry by design**: images are `local/*` with `imagePullPolicy: Never`.
+   `arm64` images (`marketdata-data`, `marketdata-light`, `marketdata-ml`,
+   `telegram-digest`, `marketview`) are built on TX2 and distributed as tarballs
+   via `ops-tools/` to `/mnt/tx2-ssd/image-tarballs/` with `SHA256SUMS.all`
+   regenerated. The `amd64` OpenBB image (`local/marketdata-openbb`, with
+   `openbb-build` pre-baked) is built on `amd64` (Admin WS or `minipc`), imported
+   only into `minipc` containerd, and archived at `minipc:~/image-tarballs/`.
+   Any fetcher code change = tag bump in `cronjob.yaml` + full §6 cycle.
    **Never `crictl rmi --prune` / `ctr images prune`** — it deletes every CronJob
    image and `Never` pull cannot recover (incident 2026-10-18). Remove old tags one
    by one, by name.
@@ -89,6 +93,8 @@ Only through the shared gateway (`../llm-gateway`, Secret `llm-gateway-key`).
 Never a scoring input; never acts on unvalidated AI answers; only public market data
 goes out. The number/direction check lives in `manifests/telegram/factcheck.py`.
 Embedding requests run with `disable_fallbacks` and store the answering model.
+Optional Langfuse tracing (`manifests/llm/langfuse_tracing.py`, Secret `langfuse-keys`)
+instruments `narrative.py`, `ml7b_per_symbol.py`, `news_embed.py`, and `ask.py`.
 
 ## Analysis work
 
@@ -118,7 +124,8 @@ re-deriving: `canary-validate`, `cluster-mutation`, `backfill-resume`,
 - Mark completed work ✅ in `docs/pending-tasks.md` and update the owning doc in
   the same session — the tracker and docs must never disagree.
 - Feed quirks and symbol deaths → manual §4 plus the fetcher script header.
-- Long-shelf-life decisions → ADR in `docs/adr/` (32 ADRs; load-bearing ones:
+- Long-shelf-life decisions → ADR in `docs/adr/` (33 ADRs; load-bearing ones:
   0004 no-registry, 0012 bot, 0013 stock_prices ts, 0022–0024 LLM/embeddings,
   0026 valuation-is-descriptive, 0027 marketview, 0028 scorecard/earnings/regime,
-  0029 universes, 0030 Damodaran/Graham-growth, 0031 strategy lab, 0032 DB contract).
+  0029 universes, 0030 Damodaran/Graham-growth, 0031 strategy lab, 0032 DB contract,
+  0033 control-plane stability & alerting).

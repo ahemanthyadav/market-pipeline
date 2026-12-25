@@ -4,16 +4,20 @@
 > cluster, validated, documented". This is the wrapper; the copy-paste depth
 > lives in the ops manual (§6 image cycle, §7 health checklist, §8 recovery)
 > and the skills (`cluster-mutation`, `canary-validate`, `commit-and-changelog`).
-> **Last verified: 2026-12-14** (marketdata-data v15 + telegram-digest v47 rollout, end to end).
+> **Last verified: 2026-12-25** (`local/marketdata-openbb:v2` amd64 rollout on `minipc`, 9/9 canaries passed; `telegram-digest:v55` + `marketview:v17` live on `pi1`).
 
 ## 0. What "deploy" means here
 
-No registry (ADR 0004). Images are built natively on the TX2 as
-`local/<name>:vN`, archived as tarballs, imported into each node's containerd,
-and referenced with `imagePullPolicy: Never`. **The image tag in the manifest
-is the deploy mechanism**: a same-tag rebuild rolls nothing and is invisible
-to the cluster. Every code change therefore means a tag bump — and a tag that
-ever held wrong bits is burned (never rebuild it; bump again).
+No registry (ADR 0004). `arm64` images (`marketdata-data`, `marketdata-light`,
+`marketdata-ml`, `telegram-digest`, `marketview`) are built natively on the TX2 as
+`local/<name>:vN`, archived to `/mnt/tx2-ssd/image-tarballs/`, imported into each
+target node's containerd, and referenced with `imagePullPolicy: Never`. The
+dedicated `amd64` OpenBB image (`local/marketdata-openbb:vN`) is built on `amd64`
+(Admin WS or `minipc`) with `openbb-build` pre-baked, imported only into `minipc`
+containerd, and archived to `minipc:~/image-tarballs/`. **The image tag in the
+manifest is the deploy mechanism**: a same-tag rebuild rolls nothing and is
+invisible to the cluster. Every code change therefore means a tag bump — and a
+tag that ever held wrong bits is burned (never rebuild it; bump again).
 
 ## 1. Decide what kind of change you have
 
@@ -70,6 +74,26 @@ from the gitignored `.secrets.env` only inside commands that consume it.
 7. **Clean up**: delete the home-dir tarball copies and the build dir on the
    TX2, and the tarball from each node after import (the archive copy stays).
 
+### 3b. `amd64` OpenBB image (`local/marketdata-openbb`, `minipc`-only)
+
+The 9 OpenBB SDK CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`,
+`uscongress`, `usda`, `ustreasury`) run pinned on `minipc` (`amd64`, 16 GB RAM,
+`CriticalAddonsOnly` toleration) because OpenBB peaks at ~850 MiB–1.2 GiB RSS.
+
+1. Stage `manifests/images/openbb/{Dockerfile,requirements.lock}`,
+   `manifests/_common/mdjob.py`, and the 9 fetcher scripts into a clean build
+   context on Admin WS (or `minipc`).
+2. `docker build -t local/marketdata-openbb:vN <ctx>` — runs `openbb-build` at
+   build time so containers skip static-package rebuild on start.
+3. Verify every in-image script `md5sum` matches the repo, then run a container
+   dry-run of `fetch_latest()` before importing.
+4. `docker save local/marketdata-openbb:vN | gzip > marketdata-openbb-vN.tar.gz`,
+   `scp` to `minipc`, `sudo k3s ctr -n k8s.io images import`, archive to
+   `minipc:~/image-tarballs/` with `.sha256`, and remove obsolete tags one by one
+   by name (never `prune`).
+5. Apply the 9 `cronjob.yaml` manifests and canary with `--from=cronjob/<name>`
+   (verify `node=minipc` and `job_runs.status='ok'`).
+
 ## 4. Apply + validate (`canary-validate` skill)
 
 ```bash
@@ -115,7 +139,7 @@ for leftovers).
 
 v33 was built, archived and imported on pi1 but never applied; the in-image
 hash check (§3.4) showed its `stocks.py`/`bot.py` predated commit 36e6529 →
-tag burned. v34: bumped 3 manifests + 4 docs, gates green (55 CronJobs
+tag burned. v34: bumped 3 manifests + 4 docs, gates green (48 CronJobs
 consistent, all tests), fresh `tg-build` on TX2, build 8 s warm, all 8 in-image
 hashes = HEAD, tarball #79 archived + SHA256SUMS regenerated, imported on pi1
 only (22 s), pi2 pre-flight 2.48 (< 3, proceeded), applied cronjobs → verified

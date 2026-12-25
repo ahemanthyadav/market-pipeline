@@ -38,7 +38,7 @@ import nicknames
 ARG_COMMANDS = frozenset({
     "stock", "news", "ask", "watch", "top", "scores", "screener",
     "multibagger", "mb", "sectors", "sector", "world", "index", "fx",
-    "usdinr", "route", "adduser", "rmuser", "valuation", "methods",
+    "usdinr", "route", "adduser", "rmuser", "valuation", "methods", "openbb",
 })
 
 # Words that are never a symbol lookup on their own (command/filler words).
@@ -122,7 +122,7 @@ SAFE_AI_COMMANDS = frozenset({
     "stock", "news", "ask", "top", "multibagger", "movers", "sectors",
     "earnings", "scorecard", "regime", "track", "world", "index", "sp500",
     "valuation", "calibration", "methods", "fx", "macro", "scores", "digest",
-    "status", "vix", "nifty", "sensex", "gold", "fii", "watch",
+    "status", "vix", "nifty", "sensex", "gold", "fii", "watch", "openbb",
 })
 _ai_route_cache: dict = {}
 

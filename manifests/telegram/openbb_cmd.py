@@ -1,47 +1,63 @@
-"""Live US market data via the OpenBB SDK (delayed Nasdaq quotes).
+"""Live US market data via the cluster OpenBB Platform API (on minipc).
 
 /openbb price <symbol>   — delayed price: last, change %, day range, 52w, cap
 /openbb quote <symbol>   — full delayed quote (price + day/52w/cap/dividend)
 /openbb news <symbol>    — recent company news headlines
-/openbb profile <symbol> — company profile: sector, industry, description, employees
+/openbb profile <symbol> — company profile: sector, industry, description
 
-OpenBB is imported lazily: /openbb is unavailable (with a clear message) if the
-SDK is not installed in the image. Quotes/news are live/delayed from Nasdaq —
-never from TimescaleDB — so this command opens no DB connection. A symbol the
-user types as a name ("apple") is resolved by bot.py's symbol_lookup, which reads
-the live TimescaleDB universe; Indian symbols (.NS/.BO) fall back to /stock.
+Calls the cluster-internal `openbb-api` service (default
+http://openbb-api.market-data.svc.cluster.local:6900, overridable via
+OPENBB_API_URL) over plain HTTP so telegram-bot on 1 GB pi1 never has to import
+the ~850 MB OpenBB Python SDK in-process.
 """
 
+from datetime import date, datetime
 import html
+import os
+
+import requests
 
 import stocks
 
-_SCREEN_LIMIT = 10
+DEFAULT_API_URL = "http://openbb-api.market-data.svc.cluster.local:6900"
+TIMEOUT_S = 20
 
 
-def _router():
-    """Build OpenBB equity + news routers, or None if the SDK is absent."""
+def _api_base() -> str:
+    return (os.environ.get("OPENBB_API_URL") or DEFAULT_API_URL).rstrip("/")
+
+
+def _get_results(path: str, params: dict) -> tuple[list | None, str | None]:
+    """GET an OpenBB REST endpoint; returns (results_list, error_class_name)."""
+    url = f"{_api_base()}{path}"
     try:
-        from openbb_core.app.command_runner import CommandRunner
-        from openbb.package.nasdaq_equity import ROUTER_nasdaq_equity
-        from openbb.package.news import ROUTER_news
-        cr = CommandRunner()
-        return ROUTER_nasdaq_equity(command_runner=cr), ROUTER_news(
-            command_runner=cr)
-    except Exception as exc:  # noqa: BLE001 — SDK missing, no network, bad settings
-        print(f"WARN openbb unavailable: {exc.__class__.__name__}", flush=True)
-        return None
+        r = requests.get(url, params=params, timeout=TIMEOUT_S)
+        r.raise_for_status()
+        payload = r.json()
+    except Exception as exc:  # noqa: BLE001 — one bad call must not kill the bot
+        return None, exc.__class__.__name__
+    results = payload.get("results") if isinstance(payload, dict) else None
+    return (results if isinstance(results, list) else []), None
 
 
-def _unavailable() -> str:
-    return ("Live market data is unavailable — the OpenBB SDK is not installed in "
-            "this image (add `openbb` to requirements.lock and run the §6 image "
-            "cycle).")
+def _fmt_date(raw) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, (datetime, date)):
+        return f"{raw:%d %b} · "
+    s = str(raw).strip()
+    if len(s) >= 10:
+        try:
+            dt = datetime.strptime(s[:10], "%Y-%m-%d")
+            return f"{dt:%d %b} · "
+        except ValueError:
+            pass
+    return ""
 
 
 def usage() -> str:
     return (
-        "<b>/openbb</b> — live US market data via the OpenBB SDK (delayed Nasdaq "
+        "<b>/openbb</b> — live US market data via OpenBB API (delayed Nasdaq "
         "quotes/news, never TimescaleDB):\n"
         "<code>/openbb price <i>symbol</i></code> — delayed price: last, change %, "
         "day range, 52-week high/low, market cap\n"
@@ -49,7 +65,7 @@ def usage() -> str:
         "open/high/low/close, volume, dividend yield\n"
         "<code>/openbb news <i>symbol</i></code> — recent company news headlines\n"
         "<code>/openbb profile <i>symbol</i></code> — company profile: sector, "
-        "industry, description, employees, website\n"
+        "industry, description\n"
         "Type a name (<code>/openbb price apple</code>) — it is resolved to a US "
         "ticker through the live TimescaleDB universe. Indian symbols (.NS/.BO) use "
         "<code>/stock</code> instead."
@@ -57,34 +73,32 @@ def usage() -> str:
 
 
 def _quote_row(symbol: str):
-    """Fetch one delayed quote; returns (record, error_msg)."""
-    routers = _router()
-    if routers is None:
-        return None, _unavailable()
-    eq_router, _news_router = routers
-    try:
-        result = eq_router.quote(symbol=symbol.upper())
-    except Exception as exc:  # noqa: BLE001 — one bad symbol must not kill the bot
-        return None, f"OpenBB quote failed for <b>{html.escape(symbol)}</b> " \
-                     f"({exc.__class__.__name__})."
-    if not result.results:
+    """Fetch one delayed quote; returns (record_dict, error_msg)."""
+    results, err = _get_results("/api/v1/nasdaq/equity/quote", {"symbol": symbol.upper()})
+    if err:
+        return None, f"OpenBB quote failed for <b>{html.escape(symbol)}</b> ({err})."
+    if not results:
         return None, f"No quote for <b>{html.escape(symbol)}</b>."
-    return result.results[0], None
+    return results[0], None
 
 
 def price(symbol: str) -> str:
     q, err = _quote_row(symbol)
     if err:
         return err
-    change = q.change if q.change is not None else None
-    pct = q.change_percent if q.change_percent is not None else None
-    if pct is None and change is not None and q.prev_close:
-        pct = change / q.prev_close
+    change = q.get("change")
+    pct = q.get("change_percent")
+    prev_close = q.get("prev_close")
+    if pct is None and change is not None and prev_close:
+        pct = change / prev_close
     return (
-        f"<b>{html.escape(str(q.symbol))}</b> — {html.escape(str(q.name or symbol))[:16]}\n"
-        f"last {stocks.px(q.last_price)} · change {stocks.px(change) if change is not None else 'n/a'} "
+        f"<b>{html.escape(str(q.get('symbol') or symbol.upper()))}</b> — "
+        f"{html.escape(str(q.get('name') or symbol))[:16]}\n"
+        f"last {stocks.px(q.get('last_price'))} · change "
+        f"{stocks.px(change) if change is not None else 'n/a'} "
         f"({stocks.pct(pct) if pct is not None else 'n/a'})\n"
-        f"52w {stocks.px(q.year_low)}–{stocks.px(q.year_high)} · market cap {stocks.big(q.market_cap)}"
+        f"52w {stocks.px(q.get('year_low'))}–{stocks.px(q.get('year_high'))} · "
+        f"market cap {stocks.big(q.get('market_cap'))}"
     )
 
 
@@ -92,73 +106,78 @@ def quote(symbol: str) -> str:
     q, err = _quote_row(symbol)
     if err:
         return err
-    pct = q.change_percent if q.change_percent is not None else None
-    if pct is None and q.change is not None and q.prev_close:
-        pct = q.change / q.prev_close
+    change = q.get("change")
+    pct = q.get("change_percent")
+    prev_close = q.get("prev_close")
+    if pct is None and change is not None and prev_close:
+        pct = change / prev_close
+    vol = q.get("volume")
+    div_y = q.get("dividend_yield")
     return (
-        f"<b>{html.escape(str(q.symbol))}</b> — {html.escape(str(q.name or symbol))}\n"
-        f"exchange {html.escape(str(q.exchange or 'n/a'))} · "
-        f"sector {html.escape(str(q.sector or 'n/a'))} · "
-        f"industry {html.escape(str(q.industry or 'n/a'))}\n"
-        f"bid {stocks.px(q.bid)} / ask {stocks.px(q.ask)} · last "
-        f"{stocks.px(q.last_price)} · change {stocks.px(q.change) if q.change is not None else 'n/a'} "
+        f"<b>{html.escape(str(q.get('symbol') or symbol.upper()))}</b> — "
+        f"{html.escape(str(q.get('name') or symbol))}\n"
+        f"exchange {html.escape(str(q.get('exchange') or 'n/a'))} · "
+        f"sector {html.escape(str(q.get('sector') or 'n/a'))} · "
+        f"industry {html.escape(str(q.get('industry') or 'n/a'))}\n"
+        f"bid {stocks.px(q.get('bid'))} / ask {stocks.px(q.get('ask'))} · last "
+        f"{stocks.px(q.get('last_price'))} · change "
+        f"{stocks.px(change) if change is not None else 'n/a'} "
         f"({stocks.pct(pct) if pct is not None else 'n/a'})\n"
-        f"open {stocks.px(q.open)} · high {stocks.px(q.high)} · low "
-        f"{stocks.px(q.low)} · prev close {stocks.px(q.prev_close)}\n"
-        f"volume {stocks.num(q.volume) if q.volume is not None else 'n/a'} · "
-        f"52w {stocks.px(q.year_low)}–{stocks.px(q.year_high)} · "
-        f"market cap {stocks.big(q.market_cap)} · "
-        f"div yield {stocks.pct(q.dividend_yield, 2) if q.dividend_yield is not None else 'n/a'}"
+        f"open {stocks.px(q.get('open'))} · high {stocks.px(q.get('high'))} · low "
+        f"{stocks.px(q.get('low'))} · prev close {stocks.px(prev_close)}\n"
+        f"volume {stocks.num(vol) if vol is not None else 'n/a'} · "
+        f"52w {stocks.px(q.get('year_low'))}–{stocks.px(q.get('year_high'))} · "
+        f"market cap {stocks.big(q.get('market_cap'))} · "
+        f"div yield {stocks.pct(div_y, 2) if div_y is not None else 'n/a'}"
     )
 
 
 def news(symbol: str) -> str:
-    routers = _router()
-    if routers is None:
-        return _unavailable()
-    _eq_router, news_router = routers
-    try:
-        result = news_router.company(symbol=symbol.upper(), limit=5)
-    except Exception as exc:  # noqa: BLE001
-        return f"OpenBB news failed for <b>{html.escape(symbol)}</b> " \
-               f"({exc.__class__.__name__})."
-    if not result.results:
+    results, err = _get_results(
+        "/api/v1/news/company",
+        {"provider": "nasdaq", "symbol": symbol.upper(), "limit": 5},
+    )
+    if err:
+        return f"OpenBB news failed for <b>{html.escape(symbol)}</b> ({err})."
+    if not results:
         return f"No news for <b>{html.escape(symbol)}</b>."
-    lines = [f"<b>{html.escape(str(symbol))}</b> — recent company news:"]
-    for item in result.results:
-        title = str(getattr(item, "title", "") or "").strip()
-        date = getattr(item, "date", None)
-        when = f"{date:%d %b} · " if date else ""
+    lines = [f"<b>{html.escape(str(symbol.upper()))}</b> — recent company news:"]
+    for item in results:
+        title = str((item or {}).get("title") or "").strip()
+        when = _fmt_date((item or {}).get("date"))
         if title:
             lines.append(f"• {when}{html.escape(title)}")
     return "\n".join(lines)
 
 
 def profile(symbol: str) -> str:
-    routers = _router()
-    if routers is None:
-        return _unavailable()
-    eq_router, _news_router = routers
-    try:
-        result = eq_router.profile(symbol=symbol.upper())
-    except Exception as exc:  # noqa: BLE001
-        return f"OpenBB profile failed for <b>{html.escape(symbol)}</b> " \
-               f"({exc.__class__.__name__})."
-    if not result.results:
+    results, err = _get_results("/api/v1/nasdaq/equity/profile", {"symbol": symbol.upper()})
+    if err:
+        return f"OpenBB profile failed for <b>{html.escape(symbol)}</b> ({err})."
+    if not results:
         return f"No profile for <b>{html.escape(symbol)}</b>."
-    p = result.results[0]
-    industry = (getattr(p, "industry_group", None)
-                or getattr(p, "industry_category", None)
-                or "n/a")
-    desc = str(p.long_description or p.short_description or "")
+    p = results[0]
+    industry = (
+        p.get("industry")
+        or p.get("industry_group")
+        or p.get("industry_category")
+        or "n/a"
+    )
+    desc = str(p.get("long_description") or p.get("short_description") or "")
     lines = [
-        f"<b>{html.escape(str(p.symbol))}</b> — {html.escape(str(p.name or symbol))}",
-        f"exchange {html.escape(str(p.exchange or 'n/a'))} · "
-        f"sector {html.escape(str(p.sector or 'n/a'))} · "
+        f"<b>{html.escape(str(p.get('symbol') or symbol.upper()))}</b> — "
+        f"{html.escape(str(p.get('name') or symbol))}",
+        f"exchange {html.escape(str(p.get('exchange') or 'n/a'))} · "
+        f"sector {html.escape(str(p.get('sector') or 'n/a'))} · "
         f"industry {html.escape(str(industry))}",
-        f"employees {stocks.num(p.employees, 0)} · website "
-        f"{html.escape(str(p.company_url or 'n/a'))}",
     ]
+    emp = p.get("employees")
+    web = p.get("company_url")
+    if emp is not None or web:
+        lines.append(
+            f"employees {stocks.num(emp, 0) if emp is not None else 'n/a'} · "
+            f"website {html.escape(str(web or 'n/a'))}"
+        )
     if desc:
         lines.append(f"about: {html.escape(desc)[:500]}")
     return "\n".join(lines)

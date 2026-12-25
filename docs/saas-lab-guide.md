@@ -7,7 +7,7 @@
 > IP addresses.
 >
 > **What this guide is not:** a multi-tenant SaaS product spec. This is a
-> single-owner lab deployment: one TimescaleDB instance, 55 CronJobs, a Telegram
+> single-owner lab deployment: one TimescaleDB instance, 48 CronJobs, a Telegram
 > bot, Grafana, and (optionally) a marketview web explorer. "SaaS" here means
 > "run it like a service you operate daily," not "sell access to it."
 
@@ -78,7 +78,7 @@ cp .hosts.env.example .hosts.env              # fill in node/tailnet aliases
 kubectl get nodes
 # expect: pi0 NotReady (not a k8s node), pi1/pi2/pi3 Ready, minipc/k3s-cp Ready + tainted (control plane), tx2 Ready + tainted,
 #         orin1 Ready + tainted (gpu=orin), orin2 Ready + tainted (gpu=orin)
-kubectl -n market-data get cronjobs           # 55 CronJobs expected; none suspended (verified 2026-11-15)
+kubectl -n market-data get cronjobs           # 48 CronJobs expected; none suspended (verified 2026-11-15)
 ```
 
 If a node isn't Ready, see ops manual §8 before proceeding.
@@ -97,7 +97,7 @@ boundary. `telegram-digest` and `llm-narrative` use Asia/Kolkata and are DST-fre
 | 07:40 IST | llm-narrative | pi1/pi2/pi3 | daily AI market note (via llm-gateway) |
 | 08:00 IST | telegram-digest | pi1 | daily digest to owner + allow-list |
 | 09:00 (1st) | fdi-watch | pi1/pi2/pi3 | monthly FDI inflow watch (logs only) |
-| 11:00 (2nd) | factors-fetcher | pi1/pi2/pi3 | monthly factor returns (Ken French / IIM-A) |
+| 11:00 (Mon) | factors-fetcher | pi1/pi2/pi3 | factor returns (Ken French / IIM-A), weekly since 2026-12-24 |
 | 11:15 | nse-fetcher | pi1/pi2/pi3 | NSE indices + FII/DII |
 | 11:30 (2nd) | membership-history | pi1/pi2/pi3 | monthly point-in-time index membership |
 | 12:00 (Sun) | earnings-calendar | pi1/pi2/pi3 | weekly earnings calendar refresh |

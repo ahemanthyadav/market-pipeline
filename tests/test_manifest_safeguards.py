@@ -24,7 +24,7 @@ def cronjobs():
 
 class Safeguards(unittest.TestCase):
     def test_found_all(self):
-        self.assertEqual(len(list(cronjobs())), 55)  # … +research-watcher (ADR 0031) 10-27, +ml1-anomalies +ml3-volatility 10-31, +ml7b-per-symbol 11-03, +fetch-data 12-19, +16 OpenBB free providers 12-19
+        self.assertEqual(len(list(cronjobs())), 47)  # … +research-watcher (ADR 0031) 10-27, +ml1-anomalies +ml3-volatility 10-31, +ml7b-per-symbol 11-03, +9 non-duplicate OpenBB providers on minipc 12-25 (7 duplicate OpenBB manifests removed; fetch-data deleted 12-25)
 
     def test_each_cronjob(self):
         for path, cj in cronjobs():
