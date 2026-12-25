@@ -1,7 +1,8 @@
 # Monthly factor returns (G-20, 2026-10-26): Ken French US 5-factors+MOM and
 # the IIM-A India four-factor library into factor_returns. Monthly cadence —
 # both libraries update monthly or slower (IIM-A: three releases a year).
-# Runs on the 2nd so month-end library updates have landed; idempotent
+# Runs WEEKLY (Mon) since 2026-12-24: Ken French publishes month N around the 2nd week of
+# month N+2, so a run on the 2nd always missed it and data sat ~3 months behind. Idempotent
 # DELETE+INSERT per (market, factor, freq, ts), full-history re-read each run
 # (the files ARE the full history — restatements land automatically).
 # First mdjob adopter (AR-2/AR-3): check job_runs for its run records.
@@ -11,7 +12,7 @@ metadata:
   name: factors-fetcher
   namespace: market-data
 spec:
-  schedule: "0 11 2 * *"
+  schedule: "0 11 * * 1"
   timeZone: America/Los_Angeles   # explicit since 2026-11-19: without it the schedule follows the control plane's clock (UTC on the N100), which fetched Asian markets pre-open and lost a day
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600

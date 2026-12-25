@@ -9,6 +9,7 @@ The digest shows it only when status = 'ok'. LLM output is never a scoring input
 Status: ok | invalid (failed the number check twice) | unavailable (gateway/provider error).
 Exit 0 for ok/invalid/unavailable — the narrative is optional; exit 1 only on a code/DB error.
 Env: PG*; LLM_BASE_URL, LLM_API_KEY (Secret llm-gateway-key); LLM_CAPABILITY (default fast-json).
+Langfuse: LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (Secret langfuse-keys).
 Runs on the existing pipeline-health image (psycopg only; HTTP via the standard library).
 """
 import json
@@ -21,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 
 from factcheck import NUM, SMALL_INTS, allowed_numbers, bad_numbers, strip_fences, wrong_directions  # noqa: F401 — re-exported
+from langfuse_tracing import start_run_trace, traced_chat, flush
 
 IST = timezone(timedelta(hours=5, minutes=30))
 KIND = "daily_market"
@@ -75,7 +77,8 @@ def build_facts(cur, as_of=None):
 
 
 def ask(messages, model=None):
-    """One call to the gateway. Returns (summary, model) or raises RuntimeError('unavailable: …')."""
+    """One call to the gateway. Returns (summary, model) or raises RuntimeError('unavailable: …').
+    The call is traced as a Langfuse generation observation."""
     # max_tokens 1500: reasoning models spend tokens thinking first; 400 returned empty content (2026-10-19)
     body = {"model": model or os.environ.get("LLM_CAPABILITY", "fast-json"), "messages": messages,
             "temperature": 0.2, "max_tokens": 1500, "response_format": {"type": "json_object"}}
@@ -94,7 +97,30 @@ def ask(messages, model=None):
         summary = json.loads(raw)["summary"].strip()
     except (ValueError, KeyError, TypeError, AttributeError):
         summary = raw.strip()                    # tolerate a model that ignored the JSON instruction
-    return summary, data.get("model", "?")
+    used_model = data.get("model", "?")
+
+    # --- Langfuse: record the generation observation ----------------------
+    usage = data.get("usage") or {}
+    input_tokens = usage.get("prompt_tokens")
+    output_tokens = usage.get("completion_tokens")
+    if input_tokens is None or output_tokens is None:
+        input_tokens = input_tokens or sum(len(m.get("content", "").split()) for m in messages) * 13 // 10
+        output_tokens = output_tokens or len(summary.split()) * 13 // 10
+    traced_chat(
+        messages=messages,
+        model=used_model,
+        max_tokens=1500,
+        temperature=0.2,
+        metadata={
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "status_code": 200,
+            "capability": os.environ.get("LLM_CAPABILITY", "fast-json"),
+        },
+    )
+    # ----------------------------------------------------------------------
+
+    return summary, used_model
 
 
 def narrate(facts, asker=ask):
@@ -120,21 +146,28 @@ def narrate(facts, asker=ask):
 
 def main() -> int:
     day = datetime.now(IST).date()
-    conn = connect()
-    with conn.cursor() as cur:
-        facts = build_facts(cur)
-    if not facts["indices"]:
-        status, summary, model, attempts, detail = "unavailable", None, "-", 0, "no recent index data"
-    else:
-        status, summary, model, attempts, detail = narrate(facts)
-    with conn.transaction():
+    run_id = f"{day.isoformat()}"
+    # --- Langfuse: root span for this narrative run ----------------------
+    with start_run_trace("llm-narrative", "daily_market", run_id):
+        # -----------------------------------------------------------------
+        conn = connect()
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM llm_narratives WHERE ts=%s AND kind=%s", (day, KIND))
-            cur.execute("INSERT INTO llm_narratives (ts, kind, status, summary, model, attempts, detail, facts) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (day, KIND, status, summary, model, attempts, detail, json.dumps(facts)))
-    conn.close()
-    print(f"NARRATIVE-{status.upper()} day={day} model={model} attempts={attempts} {detail}", flush=True)
+            facts = build_facts(cur)
+        if not facts["indices"]:
+            status, summary, model, attempts, detail = "unavailable", None, "-", 0, "no recent index data"
+        else:
+            status, summary, model, attempts, detail = narrate(facts)
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM llm_narratives WHERE ts=%s AND kind=%s", (day, KIND))
+                cur.execute("INSERT INTO llm_narratives (ts, kind, status, summary, model, attempts, detail, facts) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                            (day, KIND, status, summary, model, attempts, detail, json.dumps(facts)))
+        conn.close()
+        print(f"NARRATIVE-{status.upper()} day={day} model={model} attempts={attempts} {detail}", flush=True)
+    # --- Langfuse: flush traces before exit ------------------------------
+    flush()
+    # ---------------------------------------------------------------------
     return 0
 
 

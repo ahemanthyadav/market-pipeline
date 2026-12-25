@@ -5,22 +5,7 @@
 > commodities, yields, rates, news, FinBERT sentiment, FII/DII flows, technicals,
 > and a 2,251-stock fundamental screener (S&P 1500 + Nifty Total Market, ADR 0029) — into TimescaleDB,
 > with Grafana dashboards, Tailscale-only access, and no container registry.
-> **Status 2026-10-26 — healthy; hardening + valuation/membership layer deployed.** Pod hardening applied
-> (SA tokens off everywhere, probes, non-root canary passed; netpol applied but unenforced on the TX2 — kernel
-> lacks ipset, see `manifests/network-policies.yaml`). New since 10-26: **EV-9 full statement lines**,
-> **EV-1 point-in-time S&P 500 membership** (`index_membership`, ADR 0025 — US signal work unblocked),
-> **G-20 factor returns** (`factor_returns`: Ken French + IIM-A), **Auto/FMCG + MIDCAP150 restored via
-> NSE-direct** (series complete 2015→today), and the **ADR 0026 valuation layer**: an 10-method intrinsic
-> fair-value panel per symbol daily (`stock_valuations`), sector→style metric-relevance tables
-> (`sector_styles`/`metric_relevance`), and daily sector aggregates + rendered `__sectors__` analysis
-> (`sector_metrics`) — all descriptive, never in the composite without EV-0 (amended 2026-10-26: the owner-approved VALUATION WATCH alert may fire from it — telegram v25). **UI live:** 11 provisioned Grafana dashboards + the `marketview` web explorer (sibling repo, ADR 0027 — dossiers, comparison charts, sector views, rendered reports, watchlist + scorecard pages; `kubectl -n market-data port-forward svc/marketview 8080:8080`). **Accountability layer live 2026-10-27 (ADR 0028):** prediction scorecard (write-once snapshots, 30/91/182d benchmark-relative outcomes), weekly earnings calendar (digest section, dossier badge, valuation-watch 3-day earnings gate), regime traffic light (digest + /regime + home page; descriptive only), weekly DQ-5 accuracy job (`__accuracy__` report; first run ALL CLEAN, 10/10 FRED cross-checks). AI layer live (shared
-> `llm-gateway`, NVIDIA free tier: daily AI market note, every number checked — ADR 0022/0023).
-> 5 nodes Ready (k3s-cp on minipc/N100 control plane, pi1/pi2/pi3/tx2 workers). Orins run voice-services standalone (no k3s). 55 CronJobs (nse-fundamentals suspended until its first backfill completes), the others
-> active, DB `Guaranteed` QoS with readiness probe. Images: consolidated toolkit images `local/marketdata-light:v1`,
-> `local/marketdata-data:v11` (2026-11-19), `local/marketdata-ml:v2` (TX2 only, 2026-11-19), telegram `local/telegram-digest:v45` (2026-11-19), voice `local/stt-service:v3` + `local/tts-service:v2` (orin1), `local/marketview:v14`. Least-privilege DB
-> roles for Grafana and the Telegram bot. Daily second copies of the DB dump
-> and the k3s control-plane datastore on the workstation. A mains power loss on 10-18 rebooted everything — recovered on
-> its own; no UPS by decision. Work order and reasoning: `engineering-plan-2026-10-18.md`; open items: `pending-tasks.md`.
+> **Status 2026-12-25:** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers); Orins run voice-services standalone (no k3s). **47 CronJobs** in `manifests/` (36 core + 9 OpenBB on `minipc` live; `sdmx-fetcher` + `edgar-fetcher` staged in `v17` manifests). **OpenBB CronJobs live on `minipc` (2026-12-25):** dedicated `amd64` image `local/marketdata-openbb:v2` with `openbb-build` pre-baked runs the 9 non-duplicate OpenBB providers (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury` — all 9/9 live canaries passed); `openbb==5.0.0` removed from the Pi `marketdata-data` image. **Live images:** `local/marketdata-light:v2`, `local/marketdata-data:v14`–`v15` (`v17` in manifests), `local/marketdata-ml:v2` (TX2), `local/marketdata-openbb:v2` (`minipc`, amd64), `local/telegram-digest:v55` (`pi1`, incl. `/openbb` + `/kronos`), `local/marketview:v17` (`pi1`, incl. `/ideas` + Kronos overlay), `grafana/grafana:12.2.0` (`minipc`, 11 provisioned dashboards). **Open 2026-12-24 incident:** see `incident-2026-12-24-fetch-data-memory-cascade.md` (fixes F1–F5 ready in working tree; F6–F10 need owner go-ahead) and `pending-tasks.md`.
 
 ## Reading order (new session? start here)
 
@@ -59,6 +44,8 @@
 | **`engineering-plan-2026-10-18.md`** | Order and reasoning for the 2026-10-18 engineering pass (AR-4, DQ-1/DQ-2 data foundations, chunk merge, EV-0, AR-8, news constraints, AR-6/7 decision) and what is deliberately deferred | Before starting large work; to see why something was not done | When the order changes or an item is decided |
 | **`architecture-review-2026-10-10.md`** | Architect's review of the repo/system structure: strengths to keep, 12 findings (AR-1…AR-12) with evidence, target repo layout, phased plan, ADR candidates, how to re-measure | Planning structural/refactor work; before adding jobs or touching manifests | When an AR item is applied or rejected (update the tracker in the same session) |
 | **`findings-2026-11-07.md`** | Consolidated findings log of the 2026-11-07 whole-platform review (data, signal/model, user-facing, ops) with stable IDs, consequences and status | Planning; before re-raising a known issue | When a finding's status changes (items graduate to `pending-tasks.md` when scheduled) |
+| **`finrobot-integration-plan.md`** | Selective port of FinRobot V2 valuation/audit patterns (cross-method outlier reconciliation, `factcheck.py` audit operators, LBO/Monte Carlo/peer/RI operators, provider health table, opt-in debate) — framework/UI skipped | Checking valuation reconciliation or `factcheck.py` audit extensions | When ported operators change |
+| **`incident-2026-12-24-fetch-data-memory-cascade.md`** | Incident record: `fetch-data` (OpenBB SDK, ~1 GB peak) froze pi1/pi2/pi3 nightly from 12-19 (pi3 down ~9 h on 12-24); `fetch-data` deleted (option b, incident §5) — remaining work is memory protection + backup recovery on the Pis (F6–F10 need owner go-ahead) | Before adding a heavy CronJob to the Pis; when nodes go NotReady around 22:00 | When F6–F10 are applied |
 | **`market-pipeline-github-improvement-roadmap.md`** | **Proposal, not a decision (reviewed 2026-11-15: verdict banner at the top; two items taken into the tracker):** evaluation of open-source tools that could be adopted (Soda Core, postgres-exporter, pgBackRest, dbt Core, …) with integration sketches and acceptance criteria | Before adding a data-quality/observability/backup tool | When a tool is adopted (write an ADR + tracker item) or rejected |
 
 ## Roles in one line each
@@ -75,7 +62,7 @@
 - Feed quirks/symbol deaths → ops manual §4 **and** the fetcher script header.
 - New failure modes → ops manual §8 (copy-paste fix commands).
 - Long-shelf-life decisions → `docs/adr/` via the `adr` skill — 33 written
-  (0001–0033, latest: classification soundness, continuous calibration loop, and deterministic-first routing); see `docs/adr/` for the format.
+  (0001–0033, latest: `0033-control-plane-stability-and-alerting.md`); see `docs/adr/` for the format.
 - Secrets never enter docs — see AGENTS.md §7 for where they live. Neither do IP
   addresses (AGENTS.md §8): use node names/placeholders; real values are in the
   gitignored `.hosts.env`.

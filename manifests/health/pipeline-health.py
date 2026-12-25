@@ -1,4 +1,4 @@
-"""Pipeline health monitor (heartbeat v1).
+"""Pipeline health monitor (heartbeat v1, feed list v7).
 
 Checks per-feed data freshness in the live DB and upserts one row per feed
 into pipeline_heartbeat. A missed CronJob, dead upstream, or broken write
@@ -49,7 +49,11 @@ FEEDS = [
     # other price feeds.
     ("stock_prices", "SELECT max(ts) FROM stock_prices",
      "SELECT count(*) FROM stock_prices", 96),
-    ("stock_fundamentals", "SELECT max(ts) FROM stock_fundamentals",
+    # v7 (2026-12-24): stock_fundamentals.ts is the fiscal PERIOD end and includes future periods
+    # (max(ts) was 2030-09-30), so the old max(ts) check could never go stale. Freshness is now the
+    # weekly job's last successful run; 192h = one missed Saturday pages.
+    ("stock_fundamentals",
+     "SELECT max(started_at) FROM job_runs WHERE job_name = 'stock-fundamentals' AND status = 'ok'",
      "SELECT count(*) FROM stock_fundamentals", 192),
     ("stock_scores", "SELECT max(ts) FROM stock_scores",
      "SELECT count(*) FROM stock_scores", 96),
@@ -61,7 +65,34 @@ FEEDS = [
     # 07:15 IST, the note at 07:40 IST -> a good day is ~24h old; 56h = two missed days before it pages.
     ("llm_narrative", "SELECT max(ts) FROM llm_narratives WHERE status = 'ok'",
      "SELECT count(*) FROM llm_narratives", 56),
+    # v7 (2026-12-24): feeds that went stale unnoticed (incident 2026-12-24).
+    # news-embed runs daily at 01:00 LA; 48h like the other news feeds.
+    ("headline_embeddings",
+     "SELECT max(created_at) FROM headline_embeddings WHERE ts >= now() - interval '30 days'",
+     "SELECT count(*) FROM headline_embeddings", 48),
+    # Ken French publishes month N around the 2nd week of N+2, so the newest month-end is normally
+    # 45-75 days old; 80 days (1920h) means a publication was missed or the weekly job is dead.
+    ("factor_returns",
+     "SELECT max(ts)::timestamptz FROM factor_returns WHERE market = 'US' AND ts >= now() - interval '400 days'",
+     "SELECT count(*) FROM factor_returns", 1920),
+    # prediction_outcomes.ts is the SNAPSHOT date (resolved 30/91/182 days later), so it always lags
+    # ~30 days by design; resolved_at is when prediction-tracker (daily 02:40 LA) scored it.
+    ("prediction_outcomes",
+     "SELECT max(resolved_at) FROM prediction_outcomes WHERE ts >= now() - interval '400 days'",
+     "SELECT count(*) FROM prediction_outcomes WHERE ts >= now() - interval '400 days'", 48),
 ]
+
+# v7 (2026-12-24): a job whose pod dies (node frozen, OOM, eviction) never reaches _finish(), so its
+# job_runs row stays 'running' forever and looks like a run in progress. Close rows older than the
+# longest CronJob deadline (stock-fundamentals, 9h) plus margin. pipeline_rw has DML on job_runs.
+ABANDONED_HOURS = 12
+SWEEP_ABANDONED = """
+UPDATE job_runs
+   SET status = 'fail', ended_at = now(),
+       error = 'abandoned: no end recorded within ' || %(h)s || ' h (pod killed, evicted or node lost)'
+ WHERE status = 'running'
+   AND started_at < now() - make_interval(hours => %(h)s)
+"""
 
 # v6: the shared llm-gateway (../llm-gateway) — a live readiness probe (also proves its DB connection).
 # last_data_ts = last time it answered; fresh = answered now.
@@ -136,6 +167,8 @@ def main() -> int:
                         fresh_n += 1
                     print(f"{feed:16s} fresh={str(fresh):5s} "
                           f"last={last_ts} rows={rows} max_age_h={max_age}")
+                cur.execute(SWEEP_ABANDONED, {"h": ABANDONED_HOURS})
+                print(f"closed {cur.rowcount} abandoned job_runs row(s) older than {ABANDONED_HOURS}h")
                 if os.environ.get("LLM_GATEWAY_CHECK", "1") == "1":
                     ok = gateway_ok()
                     cur.execute(GATEWAY_UPSERT, {"ok": ok})

@@ -7,14 +7,26 @@ answer using ONLY those facts, then accept the answer only if every number and d
 model's prose. A question the facts cannot answer is refused, never guessed. News questions use semantic
 search over headline_embeddings (same embedding model only — ADR 0024).
 
-Env: BOT_AI_RESOLVE, LLM_BASE_URL, LLM_API_KEY (Secret llm-gateway-key). Degrades to plain commands when off.
+Env: BOT_AI_RESOLVE, LLM_BASE_URL, LLM_API_KEY (Secret llm-gateway-key).
+Langfuse: LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (Secret langfuse-keys).
+Degrades to plain commands when off.
 """
 import json
 import os
 import re
+import sys
+from pathlib import Path
 
 import factcheck
 import stocks
+
+# langfuse_tracing lives in the sibling manifests/llm package dir. Make it
+# importable whether ask.py is run from the repo tree (tests add only
+# manifests/telegram to sys.path) or co-located with it in the image (/app).
+_llm_dir = str(Path(__file__).resolve().parent.parent / "llm")
+if _llm_dir not in sys.path:
+    sys.path.insert(0, _llm_dir)
+from langfuse_tracing import traced_chat, flush
 
 NEWS_K = 6
 NEWS_DAYS = 21
@@ -117,6 +129,24 @@ def embed_question(text):
     with urllib.request.urlopen(req, timeout=30) as r:
         model = (r.headers.get("x-litellm-model-name") or "").split("/", 1)[-1]
         data = json.load(r)
+
+    # --- Langfuse: record the embedding observation -----------------------
+    usage = data.get("usage") or {}
+    traced_chat(
+        messages=[{"role": "user", "content": text[:1000]}],
+        model=model or "embed",
+        max_tokens=0,
+        temperature=0.0,
+        metadata={
+            "input_tokens": usage.get("prompt_tokens", 0),
+            "output_tokens": usage.get("total_tokens", 0),
+            "status_code": 200,
+            "capability": "embed",
+            "source": "telegram-ask",
+        },
+    )
+    # ----------------------------------------------------------------------
+
     return model, [d["embedding"] for d in data["data"]]
 
 
@@ -333,6 +363,7 @@ def answer(q, question, asker=None):
         try:
             text = asker(msgs)
         except Exception:  # noqa: BLE001 — degrade to the facts table
+            flush()
             return _facts_table(facts, subject)
         bad = factcheck.bad_numbers(text, facts) + (factcheck.wrong_directions(text, facts) if directions else [])
         if text and len(text) <= 900 and not bad:
@@ -340,22 +371,43 @@ def answer(q, question, asker=None):
             grounding_ok, grounding_violations = factcheck.check_narrative_grounding(text, facts)
             dir_violations = factcheck.check_directional_consistency(text, facts)
             if grounding_ok and not dir_violations:
+                flush()
                 return f"<b>{subject}</b> — {stocks.esc(text)}"
             bad = grounding_violations + dir_violations
         msgs += [{"role": "assistant", "content": json.dumps({"answer": text})},
                  {"role": "user", "content": f"These numbers/directions are not supported by the facts: "
                                              f"{', '.join(bad) or 'too long/empty'}. Rewrite using only the facts JSON."}]
+    flush()
     return _facts_table(facts, subject)
 
 
 def _ask(prompt_msgs):
     import requests
+    body = {"model": "general", "temperature": 0.2, "max_tokens": 800,
+            "response_format": {"type": "json_object"}, "messages": prompt_msgs}
     r = requests.post(os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions", timeout=30,
                       headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]},
-                      json={"model": "general", "temperature": 0.2, "max_tokens": 800,
-                            "response_format": {"type": "json_object"}, "messages": prompt_msgs})
+                      json=body)
     r.raise_for_status()
     content = factcheck.strip_fences(r.json()["choices"][0]["message"]["content"] or "{}")
+
+    # --- Langfuse: record the generation observation ----------------------
+    usage = r.json().get("usage") or {}
+    traced_chat(
+        messages=prompt_msgs,
+        model="general",
+        max_tokens=800,
+        temperature=0.2,
+        metadata={
+            "input_tokens": usage.get("prompt_tokens", 0),
+            "output_tokens": usage.get("completion_tokens", 0),
+            "status_code": r.status_code,
+            "capability": "general",
+            "source": "telegram-ask",
+        },
+    )
+    # ----------------------------------------------------------------------
+
     try:
         return json.loads(content).get("answer") or ""
     except (ValueError, AttributeError):

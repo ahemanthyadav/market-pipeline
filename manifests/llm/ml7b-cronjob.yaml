@@ -55,6 +55,18 @@ spec:
                       name: llm-gateway-key
                 - name: LLM_CAPABILITY
                   value: fast-json
+                - name: LANGFUSE_PUBLIC_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: langfuse-keys
+                      key: public-key
+                - name: LANGFUSE_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: langfuse-keys
+                      key: secret-key
+                - name: LANGFUSE_BASE_URL
+                  value: https://us.cloud.langfuse.com
                 - name: MAX_SYMBOLS
                   value: "40"
                 - name: BUDGET_SECONDS      # must stay below activeDeadlineSeconds

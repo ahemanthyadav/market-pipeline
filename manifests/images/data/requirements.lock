@@ -2,7 +2,7 @@
 # Union of: fx-fetcher, intraday-fetcher, nse-fetcher, rates-fetcher,
 # ta-compute, yfinance-fetcher, yields-fetcher, stock-screener (all 12 jobs),
 # history backfills, ML-1/ML-3 jobs (scipy: GARCH MLE, 2026-11-12),
-# fetch-data (OpenBB SDK), vectorbt + pandas-ta backtesting/indicators.
+# vectorbt + pandas-ta backtesting/indicators.
 # Re-freeze after any rebuild (`docker run --rm local/marketdata-data:vN pip freeze`).
 # NOTE: vectorbt requires pandas<3.0, so pandas stays on 2.3.3 (was 3.0.6).
 # sdmx1 and edgartools: unpinned pending network rebuild — pin after first
@@ -19,7 +19,6 @@ idna==3.20
 lxml==6.1.3
 multitasking==0.0.13
 numpy==2.2.6
-openbb==5.0.0
 pandas==2.3.3
 pandas-ta==0.4.71b0
 peewee==4.5.3

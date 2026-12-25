@@ -1,6 +1,6 @@
 # Daily US Congress bills (OpenBB uscongress provider, no API key).
 # Runs 00:35 PT.
-# Image is node-local (Never pull, on pi1/pi2/pi3).
+# Image is amd64 node-local (Never pull, pinned to minipc — OpenBB SDK ~850 MiB RSS).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -15,18 +15,31 @@ spec:
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
-      backoffLimit: 2
+      backoffLimit: 1
       activeDeadlineSeconds: 600
       ttlSecondsAfterFinished: 604800
       template:
         spec:
           restartPolicy: OnFailure
           automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.io/hostname: minipc
+          tolerations:
+            - key: CriticalAddonsOnly
+              operator: Equal
+              value: "true"
+              effect: NoExecute
           containers:
             - name: fetcher
-              image: local/marketdata-data:v17
+              image: local/marketdata-openbb:v2
               imagePullPolicy: Never
               command: ["python", "uscongress-fetcher.py"]
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               env:
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
@@ -41,8 +54,8 @@ spec:
                   value: postgres
               resources:
                 requests:
-                  memory: 256Mi
+                  memory: 512Mi
                   cpu: 100m
                 limits:
-                  memory: 512Mi
-                  cpu: 500m
+                  memory: 2Gi
+                  cpu: 1000m

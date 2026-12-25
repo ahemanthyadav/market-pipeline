@@ -1,16 +1,17 @@
-"""Daily Deribit index fetcher via OpenBB SDK (deribit provider, no API key).
+"""Daily Deribit crypto index fetcher via OpenBB SDK (deribit provider, no API key).
 
-Fetches Deribit crypto index historical data and writes one row per
-(index_name, ts) into index_prices with ticker=index_name.
-Idempotent DELETE+INSERT per (ticker, ts). Runs 00:25 PT.
-Deribit data is free, no API key required.
+Fetches Deribit crypto index history (btc_usd, eth_usd, sol_usd) and aggregates
+the returned 1-minute ticks into pure-daily UTC OHLC bars (AGENTS.md rule 4:
+index_prices stays pure-daily). Idempotent DELETE+INSERT per (ticker, ts).
+Runs 00:25 PT on minipc (local/marketdata-openbb).
 
 Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE. Exit 1 only if zero rows written.
 """
 
 import os
 import sys
-from datetime import date
+from collections import defaultdict
+from datetime import date, datetime
 
 import psycopg
 from openbb_core.app.command_runner import CommandRunner
@@ -18,43 +19,57 @@ from openbb.package.deribit import ROUTER_deribit
 
 from mdjob import run_main
 
+SYMBOLS = ["btc_usd", "eth_usd", "sol_usd"]
+
 
 def fetch_latest() -> dict:
-    """Return {(index_name, ts): (index_name, ts, open, high, low, close, volume)}."""
+    """Return {(ticker, day_iso): (ticker, day_iso, open, high, low, close, None)}."""
     cr = CommandRunner()
     router = ROUTER_deribit(command_runner=cr)
     index_router = router.index
-    rows = {}
-    try:
-        result = index_router.historical()
-    except Exception as exc:  # noqa: BLE001
-        print(f"WARN Deribit index historical failed: {exc}", flush=True)
-        return rows
-    if not result or not result.results:
-        return rows
-    for row in result.results:
-        index_name = getattr(row, "index_name", None)
-        rdate = getattr(row, "date", None)
-        close = getattr(row, "price", None)
-        if index_name is None or rdate is None or close is None:
-            continue
-        if isinstance(rdate, date):
-            t_str = rdate.isoformat()
-        else:
-            t_str = str(rdate)[:10]
+    buckets: dict[tuple[str, str], list[tuple[str, float]]] = defaultdict(list)
+
+    for sym in SYMBOLS:
         try:
-            close_val = float(close)
-        except (TypeError, ValueError):
+            result = index_router.historical(symbol=sym)
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARN Deribit {sym} failed: {exc}", flush=True)
             continue
-        key = (index_name, t_str)
-        rows[key] = (
-            index_name,
-            t_str,
-            None,  # open
-            None,  # high
-            None,  # low
-            close_val,
-            None,  # volume
+        if not result or not result.results:
+            continue
+        for row in result.results:
+            idx_name = getattr(row, "index_name", None) or sym
+            rdate = getattr(row, "date", None)
+            price = getattr(row, "price", None)
+            if rdate is None or price is None:
+                continue
+            if isinstance(rdate, datetime):
+                day_iso = rdate.date().isoformat()
+                sort_key = rdate.isoformat()
+            elif isinstance(rdate, date):
+                day_iso = rdate.isoformat()
+                sort_key = day_iso
+            else:
+                sort_key = str(rdate)
+                day_iso = sort_key[:10]
+            try:
+                val = float(price)
+            except (TypeError, ValueError):
+                continue
+            buckets[(str(idx_name).upper(), day_iso)].append((sort_key, val))
+
+    rows = {}
+    for (ticker, day_iso), pts in buckets.items():
+        pts.sort(key=lambda x: x[0])
+        vals = [p[1] for p in pts]
+        rows[(ticker, day_iso)] = (
+            ticker,
+            day_iso,
+            vals[0],       # open
+            max(vals),     # high
+            min(vals),     # low
+            vals[-1],      # close
+            None,          # volume
         )
     return rows
 
@@ -69,7 +84,7 @@ def write_rows(rows: dict) -> int:
     written = 0
     with conn:
         with conn.cursor() as cur:
-            for (symbol, ts), (s, t, o, h, l, c, v) in rows.items():
+            for (_symbol, _ts), (s, t, o, h, l, c, v) in rows.items():
                 cur.execute(
                     "DELETE FROM index_prices WHERE ticker = %s AND ts = %s",
                     (s, t),
@@ -87,7 +102,7 @@ def write_rows(rows: dict) -> int:
 
 def main() -> int:
     rows = fetch_latest()
-    print(f"fetched {len(rows)} Deribit indices", flush=True)
+    print(f"fetched {len(rows)} daily Deribit index bars", flush=True)
     if not rows:
         print("ERROR: zero rows fetched", flush=True)
         return 1
@@ -97,5 +112,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    from mdjob import run_main   # one job_runs row per execution; never fails the job
     sys.exit(run_main("deribit-fetcher", main))

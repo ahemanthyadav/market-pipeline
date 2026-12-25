@@ -103,12 +103,14 @@ spec:
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
-      backoffLimit: 1
+      # 2026-12-24 (incident doc §8): a fresh pod per attempt resumes from the job_state cursor,
+      # so allow 2 retries; Never-restart means a retry can land on a healthier node.
+      backoffLimit: 2
       activeDeadlineSeconds: 32400
       ttlSecondsAfterFinished: 604800
       template:
         spec:
-          restartPolicy: OnFailure
+          restartPolicy: Never
           automountServiceAccountToken: false
           containers:
             - name: fundamentals
@@ -131,7 +133,9 @@ spec:
                   value: postgres
               resources:
                 requests: {memory: 256Mi, cpu: 100m}
-                limits: {memory: 1Gi, cpu: 500m}
+                # 1Gi exceeded the Pi's 905 MB, so it could never be OOM-killed in its own cgroup:
+                # pressure became a node-wide freeze (pi1, 2026-12-19). 640Mi lets the cgroup kill it.
+                limits: {memory: 640Mi, cpu: 500m}
 ---
 apiVersion: batch/v1
 kind: CronJob

@@ -36,7 +36,7 @@ spec:
         runAsGroup: 1000
       containers:
         - name: listener
-          image: local/telegram-digest:v54
+          image: local/telegram-digest:v55
           imagePullPolicy: Never
           securityContext:
             allowPrivilegeEscalation: false
@@ -110,6 +110,8 @@ spec:
                 secretKeyRef:
                   name: telegram-bot
                   key: chat-id
+            - name: OPENBB_API_URL
+              value: http://openbb-api.market-data.svc.cluster.local:6900
             - name: KRONOS_URL           # Kronos /predict endpoint (set out-of-band in Secret telegram-bot, key kronos-url)
               valueFrom:
                 secretKeyRef:

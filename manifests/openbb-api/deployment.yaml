@@ -1,0 +1,80 @@
+# OpenBB Platform REST API service — pinned to minipc (amd64, 16 GB RAM).
+# Serves /api/v1/nasdaq/equity/{quote,profile}, /api/v1/news/company, etc.
+# Consumed over cluster-internal HTTP by telegram-bot (/openbb) on pi1 so pi1
+# (905 MB RAM) never has to import the ~850 MB OpenBB Python SDK in-process.
+# Reuses local/marketdata-openbb:v2 (already imported on minipc).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openbb-api
+  namespace: market-data
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openbb-api
+  template:
+    metadata:
+      labels:
+        app: openbb-api
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: minipc
+      tolerations:
+        - key: CriticalAddonsOnly
+          operator: Equal
+          value: "true"
+          effect: NoExecute
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: openbb-api
+          image: local/marketdata-openbb:v2
+          imagePullPolicy: Never
+          command: ["openbb-api", "--host", "0.0.0.0", "--port", "6900"]
+          ports:
+            - containerPort: 6900
+              name: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /openapi.json
+              port: 6900
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /openapi.json
+              port: 6900
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              memory: 512Mi
+              cpu: 100m
+            limits:
+              memory: 2Gi
+              cpu: 1000m
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbb-api
+  namespace: market-data
+spec:
+  selector:
+    app: openbb-api
+  ports:
+    - name: http
+      port: 6900
+      targetPort: 6900

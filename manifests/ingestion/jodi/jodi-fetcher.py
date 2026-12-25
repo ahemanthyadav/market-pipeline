@@ -1,16 +1,17 @@
 """Daily JODI oil production fetcher via OpenBB SDK (jodi provider, no API key).
 
-Fetches JODI oil production by country and writes one row per
-(commodity, ts) into commodity_prices with commodity=country.
-Idempotent DELETE+INSERT per (commodity, ts). Runs 00:05 PT.
-JODI data is free, no API key required.
+Fetches JODI monthly crude oil production by country and writes the most recent
+JODI_MONTHS (default 24) months as idempotent DELETE+INSERT rows into
+commodity_prices (commodity='jodi_oil_<country>', ts='YYYY-MM-01').
+Runs 00:05 PT on minipc (local/marketdata-openbb). JODI data is free, no API key.
 
-Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE. Exit 1 only if zero rows written.
+Env: PGHOST, PGUSER, PGPASSWORD, PGDATABASE, JODI_MONTHS (default 24).
+Exit 1 only if zero rows written.
 """
 
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 import psycopg
 from openbb_core.app.command_runner import CommandRunner
@@ -18,13 +19,16 @@ from openbb.package.jodi import ROUTER_jodi
 
 from mdjob import run_main
 
+MONTHS_KEEP = int(os.environ.get("JODI_MONTHS", "24"))
+
 
 def fetch_latest() -> dict:
-    """Return {(country, ts): (country, ts, production)}."""
+    """Return {(commodity, ts): (commodity, ts, production)}."""
     cr = CommandRunner()
     router = ROUTER_jodi(command_runner=cr)
     oil_router = router.oil
     rows = {}
+    cutoff = (date.today() - timedelta(days=MONTHS_KEEP * 31)).isoformat() if MONTHS_KEEP > 0 else ""
     try:
         result = oil_router.production()
     except Exception as exc:  # noqa: BLE001
@@ -33,35 +37,22 @@ def fetch_latest() -> dict:
     if not result or not result.results:
         return rows
     for row in result.results:
-        # JODI production rows have country columns as fields with production values.
-        # Find the date field first.
-        rdate = getattr(row, "date", None) or getattr(row, "period", None)
+        data = row.model_dump() if hasattr(row, "model_dump") else dict(row)
+        rdate = data.get("date") or data.get("period")
         if rdate is None:
             continue
-        if isinstance(rdate, date):
-            t_str = rdate.isoformat()
-        else:
-            t_str = str(rdate)[:10]
-        # Iterate over country fields; skip metadata fields.
-        skip_fields = {"date", "period", "model_computed_fields", "model_config",
-                       "model_extra", "model_fields", "model_fields_set",
-                       "model_post_init", "model_construct", "model_copy",
-                       "model_dump", "model_dump_json", "model_json_schema",
-                       "model_parametrized_name", "model_rebuild", "validate"}
-        for field in dir(row):
-            if field in skip_fields or field.startswith("_"):
-                continue
-            if not field[0].isalpha():
-                continue
-            val = getattr(row, field, None)
-            if val is None:
+        t_str = rdate.isoformat() if isinstance(rdate, date) else str(rdate)[:10]
+        if cutoff and t_str < cutoff:
+            continue
+        for field, val in data.items():
+            if field in ("date", "period") or val is None:
                 continue
             try:
                 production = float(val)
             except (TypeError, ValueError):
                 continue
-            key = (field, t_str)
-            rows[key] = (field, t_str, production)
+            commodity = f"jodi_oil_{field}"
+            rows[(commodity, t_str)] = (commodity, t_str, production)
     return rows
 
 
@@ -75,7 +66,7 @@ def write_rows(rows: dict) -> int:
     written = 0
     with conn:
         with conn.cursor() as cur:
-            for (commodity, ts), (c, t, production) in rows.items():
+            for (_commodity, _ts), (c, t, production) in rows.items():
                 cur.execute(
                     "DELETE FROM commodity_prices WHERE commodity = %s AND ts = %s",
                     (c, t),
@@ -92,7 +83,7 @@ def write_rows(rows: dict) -> int:
 
 def main() -> int:
     rows = fetch_latest()
-    print(f"fetched {len(rows)} JODI production rows", flush=True)
+    print(f"fetched {len(rows)} JODI oil production rows (last {MONTHS_KEEP}m)", flush=True)
     if not rows:
         print("ERROR: zero rows fetched", flush=True)
         return 1
@@ -102,5 +93,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    from mdjob import run_main   # one job_runs row per execution; never fails the job
     sys.exit(run_main("jodi-fetcher", main))
