@@ -72,6 +72,15 @@ class Health(unittest.TestCase):
         self.assertIn("status = 'running'", h.SWEEP_ABANDONED)
         self.assertIn("status = 'fail'", h.SWEEP_ABANDONED)
 
+    def test_openbb_feeds_present_and_use_job_runs(self):
+        feeds = {f[0]: f for f in h.FEEDS}
+        for name in ("openbb_bls", "openbb_cftc", "openbb_deribit", "openbb_finra",
+                     "openbb_jodi", "openbb_tmx", "openbb_uscongress", "openbb_usda",
+                     "openbb_ustreasury"):
+            self.assertIn(name, feeds)
+            self.assertIn("job_runs", feeds[name][1])
+            self.assertEqual(feeds[name][3], 96)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

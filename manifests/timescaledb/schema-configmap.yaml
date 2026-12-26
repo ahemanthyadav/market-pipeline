@@ -1344,6 +1344,11 @@ data:
     -- 2026-12-26: allow telegram-digest and telegram-alerts (role telegram_app) to
     -- record their own execution heartbeats in public.job_runs via mdjob.run_main.
     GRANT INSERT, UPDATE ON public.job_runs TO telegram_app;
+  33-pg-stat-statements.sql: |
+    -- OS-5 (2026-12-26): enable pg_stat_statements extension and grant grafana_ro
+    -- pg_read_all_stats so the DB Health dashboard can surface top slow queries.
+    CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+    GRANT pg_read_all_stats TO grafana_ro;
   33-stock-valuations-lbo.sql: |
     -- 2026-12-26: add missing lbo column to stock_valuations (referenced by
     -- valuation.py INSERT and telegram stocks.py SELECT; idempotent).

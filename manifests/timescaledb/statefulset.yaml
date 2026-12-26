@@ -34,8 +34,19 @@ spec:
           # shared lock table under concurrent hypertable access (fundamentals
           # grind + counts + reads) → "out of shared memory" errors and killed
           # backends. 256 is the standard TimescaleDB recommendation.
+          # OS-5 (2026-12-26): load pg_stat_statements alongside timescaledb for
+          # slow-query visibility in Grafana DB Health.
           # NOTE: args (not command!) — command would replace docker-entrypoint.sh.
-          args: ["postgres", "-c", "max_locks_per_transaction=256"]
+          args:
+            - postgres
+            - -c
+            - max_locks_per_transaction=256
+            - -c
+            - shared_preload_libraries=timescaledb,pg_stat_statements
+            - -c
+            - pg_stat_statements.max=5000
+            - -c
+            - pg_stat_statements.track=top
           env:
             - name: POSTGRES_PASSWORD
               valueFrom:

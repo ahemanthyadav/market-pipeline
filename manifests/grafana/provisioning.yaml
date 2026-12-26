@@ -33,6 +33,14 @@ data:
         jsonData:
           httpMethod: POST
           timeInterval: "15s"
+      - name: Loki
+        uid: loki
+        type: loki
+        access: proxy
+        url: http://loki.llm.svc.cluster.local:3100
+        isDefault: false
+        jsonData:
+          maxLines: 1000
   dashboards.yaml: |
     apiVersion: 1
     providers:

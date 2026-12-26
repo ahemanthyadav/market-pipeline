@@ -1,6 +1,6 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-12-25** (45 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; all 21 data jobs live on `local/marketdata-data:v21` after deleting `sdmx-fetcher`/`edgar-fetcher` and adding ECB/BoE/BoJ rates to `rates-fetcher`; all 11 light jobs live on `local/marketdata-light:v4`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v57` + `marketview:v18` on `pi1`; `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
+> **Reconciled with `manifests/` 2026-12-25** (45 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; all 21 data jobs live on `local/marketdata-data:v21` after deleting `sdmx-fetcher`/`edgar-fetcher` and adding ECB/BoE/BoJ rates to `rates-fetcher`; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v58` + `marketview:v18` on `pi1`; `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
 > **Last live cluster check: 2026-12-25** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 45 CronJobs in cluster (all 45 active, 0 suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics` all Running, `pipeline_heartbeat` v7 live (`headline_embeddings` unblocked 2026-12-25 via Cloudflare Workers AI `@cf/baai/bge-m3` 1024-dim on `/ai/v1/embeddings`, schema 30 `vector(1024)`), fresh DB dump `marketdata-2026-12-25.dump` (612 MB) and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
@@ -333,24 +333,24 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | CronJob | Schedule | Image (node-local, Never pull) | Writes to |
 |---|---|---|---|
 | nse-fetcher | 15 11 * * * | local/marketdata-data:v21 (commits per calendar year) | index_prices (11 Indian indices: 9 via Yahoo incl. ^CRSLDX Nifty 500 + ^CNXAUTO/^CNXFMCG via NSE-direct indicesHistory since 2026-10-26 — the API caps 70 records/call, the fetcher paginates; MIDCAP150 pre-2019 history backfilled from NSE, Yahoo owns 2019-01-14→) |
-| fiidii-fetcher | 0 14 * * * | local/marketdata-light:v4 | capital_flows (FII/DII net) |
-| factors-fetcher | 0 11 * * 1 | local/marketdata-light:v4 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
+| fiidii-fetcher | 0 14 * * * | local/marketdata-light:v5 | capital_flows (FII/DII net) |
+| factors-fetcher | 0 11 * * 1 | local/marketdata-light:v5 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
 | membership-history | 30 11 2 * * | local/marketdata-data:v21 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
 | stock-valuation | 10 2 * * * | local/marketdata-data:v21 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
 | prediction-tracker | 40 2 * * * | local/marketdata-data:v21 | prediction_snapshots + prediction_outcomes (schema 18: write-once daily claims, resolved at 30/91/182d vs adjusted returns, benchmark-relative) |
-| ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v4 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
+| ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v5 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
 | earnings-calendar | 0 12 * * 0 | local/marketdata-data:v21 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
 | accuracy-check | 30 12 * * 0 | local/marketdata-data:v21 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
-| research-watcher | 0 13 * * 1 | local/marketdata-light:v4 | research_items (ADR 0031: weekly paper collector — JF/JFE peer-reviewed feeds + NBER + arXiv; venue-tier + keyword scoring; append-only, never edits the curated Strategy Lab tiers) |
+| research-watcher | 0 13 * * 1 | local/marketdata-light:v5 | research_items (ADR 0031: weekly paper collector — JF/JFE peer-reviewed feeds + NBER + arXiv; venue-tier + keyword scoring; append-only, never edits the curated Strategy Lab tiers) |
 | yfinance-fetcher | 30 22 * * * | local/marketdata-data:v21 (commits per calendar year) | index_prices (29 tickers — `^RUI` Russell 1000 added 2026-10-10; **history from 1985** backfilled 2026-10-10 for all 38 index tickers: 292,387 rows, 299 chunks — 262 weekly for 2021-10 → 2026-10 plus one-year chunks for everything created since `set_chunk_time_interval('index_prices', '365 days')`; see `yfinance/backfill-job.yaml`) |
 | fx-fetcher | 0 23 * * * | local/marketdata-data:v21 | fx_rates (10 pairs) |
 | yields-fetcher | 15 23 * * * | local/marketdata-data:v21 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v21 | interest_rates DFF/T10Y2Y/BAMLH0A0HYM2 + ECBDFR/ECBMRRFR/IUDSOIA/IRSTCI01JPM156N + bond_yields DGS2/10/30 |
-| news-fetcher | 45 23 * * * | local/marketdata-light:v4 | raw_headlines (RSS staging) |
+| news-fetcher | 45 23 * * * | local/marketdata-light:v5 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v3 (TX2 only) | news_sentiment |
 | ta-compute | 30 0 * * * | local/marketdata-data:v21 | technical_indicators |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | /var/lib/market-data/backups on pi3 |
-| pipeline-health | 0 1,7,13,19 * * * | local/marketdata-light:v4 | pipeline_heartbeat (v7: **19 feeds** incl. rbi, llm_narrative, llm_gateway, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12 h every 6h; weekend-safe 96 h on stock prices/scores) |
+| pipeline-health | 0 1,7,13,19 * * * | local/marketdata-light:v5 | pipeline_heartbeat (v7: **19 feeds** incl. rbi, llm_narrative, llm_gateway, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12 h every 6h; weekend-safe 96 h on stock prices/scores) |
 | intraday-fetcher | 10 * * * * | local/marketdata-data:v21 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |
 | universe-refresh | 0 9 * * 0 | local/marketdata-data:v21 | universe_constituents + ticker_names (998 symbols) |
 | stock-prices | 30 23 * * * | local/marketdata-data:v21 | stock_prices (998 symbols, 5d window) |
@@ -368,13 +368,13 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | uscongress-fetcher | 35 0 * * * | local/marketdata-openbb:v3 (minipc, amd64) | capital_flows (US Congress bills via OpenBB uscongress provider) |
 | usda-fetcher | 40 0 * * * | local/marketdata-openbb:v3 (minipc, amd64) | commodity_prices (USDA monthly agricultural export trade via OpenBB usda provider) |
 | ustreasury-fetcher | 45 0 * * * | local/marketdata-openbb:v3 (minipc, amd64) | bond_yields (US Treasury debt-to-the-penny via OpenBB ustreasury provider) |
-| rbi-fetcher | 0 7 * * * | local/marketdata-light:v4 | interest_rates (7 IN_* policy rates) + bond_yields (5 G-Sec tenors + 3 T-bills) + pipeline_heartbeat self-row 'rbi' |
-| headline-ner | 45 0 * * * | local/marketdata-light:v4 (TX2 only) | headline_entities + headline_events (gazetteer extraction over raw_headlines, ADR 0010) |
-| fdi-watch | 0 9 1 * * | local/marketdata-light:v4 | logs only (manual INSERT follows) |
-| telegram-digest | 0 8 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/telegram-digest:v57 (pinned pi1) | Telegram digest (read-only; no DB write) |
-| telegram-alerts | 45 2 * * * (node-local, after the screener chain) | local/telegram-digest:v57, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only): screener top-20 entries/exits, watchlist moves/crossings/news events; silent when nothing changed (added 2026-10-10) |
-| llm-narrative | 40 7 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/marketdata-light:v4 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
-| news-embed | 0 1 * * * | local/marketdata-light:v4 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
+| rbi-fetcher | 0 7 * * * | local/marketdata-light:v5 | interest_rates (7 IN_* policy rates) + bond_yields (5 G-Sec tenors + 3 T-bills) + pipeline_heartbeat self-row 'rbi' |
+| headline-ner | 45 0 * * * | local/marketdata-light:v5 (TX2 only) | headline_entities + headline_events (gazetteer extraction over raw_headlines, ADR 0010) |
+| fdi-watch | 0 9 1 * * | local/marketdata-light:v5 | logs only (manual INSERT follows) |
+| telegram-digest | 0 8 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/telegram-digest:v58 (pinned pi1) | Telegram digest (read-only; no DB write) |
+| telegram-alerts | 45 2 * * * (node-local, after the screener chain) | local/telegram-digest:v58, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only): screener top-20 entries/exits, watchlist moves/crossings/news events; silent when nothing changed (added 2026-10-10) |
+| llm-narrative | 40 7 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/marketdata-light:v5 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
+| news-embed | 0 1 * * * | local/marketdata-light:v5 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
 | ml1-anomalies | 0 14 * * * | local/marketdata-data:v21 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
 | ml3-volatility | 0 3 * * * | local/marketdata-data:v21 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
 
@@ -386,7 +386,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 - Deployment `kube-state-metrics` (1×, **minipc**, namespace `llm`): cluster/pod/PVC metrics for ADR 0033 Prometheus alerts (`manifests/monitoring/kube-state-metrics.yaml`).
 - Deployment `llm-gateway` (1×, **TX2**, namespace `llm`): the shared LLM gateway (~650 MiB, own `litellm` DB on the
   same TimescaleDB) — ADR 0022; every LLM/embedding call in the pipeline goes through it (never a scoring input).
-- Deployment `telegram-bot` (1×, **pi1**): `local/telegram-digest:v57` (two-way listener, `/openbb` via `openbb-api`, `/kronos [symbol]` on live 128-day bars).
+- Deployment `telegram-bot` (1×, **pi1**): `local/telegram-digest:v58` (two-way listener, `/openbb` via `openbb-api`, `/kronos [symbol]` on live 128-day bars).
 - Deployment `marketview` (1×, **pi1**): the web app — ADR 0027; code lives in the sibling repo `../marketview`,
   image `local/marketview:v18` (built on TX2 per §6, imported on pi1 only; includes `/ideas` + Kronos prediction overlay).
 - Deployments `llm-prometheus` (`Recreate` strategy) + `alertmanager` (each 1×, **pi3**, namespace `llm`) + DaemonSet `llm-node-exporter` (5/5 nodes, namespace `llm`).

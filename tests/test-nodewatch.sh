@@ -79,6 +79,14 @@ check "backoff +24h -> reminder #4"            "$(has "$out" 'reminder #4')" 1
 out=$(NODEWATCH_NOW=$((T0 + 200000)) run)
 check "backoff recovery resets state"          "$(has "$out" 'reachable again')" 1
 
+echo "== remote site-down watcher mode (AR-12, Vostro over Tailscale)"
+out=$(NODEWATCH_TEST_DOWN="pi0 pi1 pi2 pi3 tx2 k3s-cp orin1 orin2 api" run --remote)
+check "remote all home nodes + api down -> HOME SITE DOWN" "$(has "$out" 'HOME SITE DOWN')" 1
+out=$(NODEWATCH_TEST_DOWN="pi0" run --remote)
+check "remote single pi0 down -> normal DOWN alert"        "$(has "$out" 'DOWN → pi0')" 1
+out=$(run --remote)
+check "remote recovery -> reachable again"                 "$(has "$out" 'reachable again')" 1
+
 echo "== safety"
 out=$(NODEWATCH_TEST_DOWN="tx2" run --dry-run); check "dry-run never claims it sent"          "$(has "$out" '^sent')" 0
 out=$(NODEWATCH_TEST_DOWN="tx2" run);           check "no credentials -> prints, does not send" "$(has "$out" 'no Telegram credentials')" 1

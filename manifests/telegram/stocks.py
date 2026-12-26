@@ -1412,17 +1412,23 @@ def stock_card(q, row):
         acad_comp = academic_composite((v, qu, g, mo, r))
         arch_diff = archetype_comparison((v, qu, g, mo, r), comp)
         drivers = stock_drivers((v, qu, g, mo, r))
+        ev_line = format_measured_confidence(
+            measured_signal_evidence(q, factor="composite", kind="screener_rank"),
+            coverage=coverage,
+        )
         out += [f"<b>Screener</b>  {place}  <i>run of {sts:%d %b}</i>", kv([
             ("Composite score", num(comp, 1)),
             ("Value", num(v)), ("Quality", num(qu)),
             ("Growth", num(g)), ("Momentum", num(mo)),
             ("Risk (higher = steadier)", num(r)),
+            ("Data completeness", share(coverage)),
             ("Confidence", f"{conf} {conf_label(conf)}")]),
             f"Profile: <b>{esc(arch)}</b> · drivers: {esc(drivers)}",
             f"<b>Practitioner vs Academic lens:</b> Practitioner = <b>{esc(arch)}</b> "
             f"(25/25/20/20/10 composite {num(comp, 1)}) · Academic (FF5/QMJ/1/N) = "
             f"<b>{esc(acad_arch)}</b> (equal-weight 1/N composite {num(acad_comp, 1)}) — "
             f"<i>{esc(arch_diff)}</i>",
+            *([ev_line] if ev_line else []),
             SCREENER_NOTE, CONF_NOTE]
 
     snap = {metric: (value, fts) for metric, value, fts in q(
@@ -1831,6 +1837,75 @@ def archetype_comparison(factors, prac_comp=None):
             f"Academic ({acad.split(' (')[0]}) equal-weights all 5 pillars at 20% (1/N Δ {gap:+.1f} pts)")
 
 
+def wilson_ci(hits, total, z=1.96):
+    """Exact Wilson score confidence interval -> (rate, lo, hi) in [0, 1]."""
+    if not total or total <= 0:
+        return None, None, None
+    p = max(0.0, min(1.0, hits / total))
+    z2 = z * z
+    denom = 1.0 + z2 / total
+    center = (p + z2 / (2.0 * total)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * total)) / total)) / denom
+    return p, max(0.0, center - half), min(1.0, center + half)
+
+
+def measured_signal_evidence(q, factor="composite", kind="screener_rank", horizon=30):
+    """EV-18 measured confidence: EV-0 factor IC (with t-stat) + realised hit rate CI.
+
+    Reads v_latest_calibration (factor_ic) and prediction_outcomes (bounded 400d).
+    Returns a dict or None when tables/data are unavailable (graceful degradation).
+    """
+    ev = {"factor": factor, "horizon": horizon}
+    try:
+        ic_rows = q(
+            "SELECT value, aux_value, sample_n, status FROM v_latest_calibration "
+            "WHERE kind = 'factor_ic' AND metric_key = %s AND horizon_days = %s "
+            "ORDER BY CASE WHEN universe = 'ALL' THEN 0 ELSE 1 END LIMIT 1",
+            (factor, horizon),
+        )
+        if ic_rows:
+            ev["ic"], ev["t_stat"], ev["ic_n"], ev["ic_status"] = ic_rows[0]
+    except Exception:
+        pass
+    try:
+        out_rows = q(
+            "SELECT count(*), count(*) FILTER (WHERE realized_ret > bench_ret) "
+            "FROM prediction_outcomes "
+            "WHERE kind = %s AND horizon_days = %s AND ts >= now() - interval '400 days'",
+            (kind, horizon),
+        )
+        if out_rows and out_rows[0][0]:
+            total, beats = int(out_rows[0][0]), int(out_rows[0][1] or 0)
+            rate, lo, hi = wilson_ci(beats, total)
+            ev.update({"n": total, "beats": beats, "hit_rate": rate, "ci_lo": lo, "ci_hi": hi})
+    except Exception:
+        pass
+    if "ic" not in ev and "hit_rate" not in ev:
+        return None
+    return ev
+
+
+def format_measured_confidence(ev, coverage=None):
+    """Format EV-18 measured confidence (IC + t-stat, Wilson hit-rate CI, completeness)."""
+    parts = []
+    if ev and ev.get("ic") is not None:
+        t_s = f"t={ev['t_stat']:+.2f}" if ev.get("t_stat") is not None else ""
+        st = ev.get("ic_status") or ""
+        meta = ", ".join(x for x in (t_s, st) if x)
+        parts.append(f"IC {ev['ic']:+.3f}" + (f" ({meta})" if meta else ""))
+    if ev and ev.get("hit_rate") is not None:
+        parts.append(
+            f"beat-bench {ev['hit_rate']*100:.1f}% "
+            f"[{ev['ci_lo']*100:.1f}–{ev['ci_hi']*100:.1f}% 95% CI, n={ev['n']:,}]"
+        )
+    if coverage is not None:
+        parts.append(f"completeness {coverage*100:.0f}%")
+    if not parts:
+        return ""
+    h = ev["horizon"] if ev else 30
+    return f"<i>Measured track ({h}d, EV-18): {' · '.join(parts)}</i>"
+
+
 def screener_confidence(coverage, factors, ranks, universe_size):
     """Confidence in a screener pick.
 
@@ -1916,9 +1991,12 @@ def top_text(q, factor, universe, n=10):
         f"({esc(stock_drivers(r[6:11], top_k=2))})</i>"
         for r in rows[:5]
     )
+    ev_line = format_measured_confidence(
+        measured_signal_evidence(q, factor=factor, kind="screener_rank"),
+    )
     return "\n".join([
         f"<b>Top {len(rows)} by {factor} — {universe}</b>  <i>run of {runs[0]:%d %b}</i>",
-        tbl, names, SCREENER_NOTE, CONF_NOTE])
+        tbl, names, *([ev_line] if ev_line else []), SCREENER_NOTE, CONF_NOTE])
 
 
 def parse_top(text):

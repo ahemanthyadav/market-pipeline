@@ -1629,5 +1629,39 @@ class MethodsCommandTest(unittest.TestCase):
         self.assertIn("not created yet", stocks.methods_text(FakeDB([("FROM v_valuation_methods", boom)])))
 
 
+class MeasuredConfidenceEV18(unittest.TestCase):
+    def test_wilson_ci_bounds(self):
+        rate, lo, hi = stocks.wilson_ci(50, 100)
+        self.assertAlmostEqual(rate, 0.50, places=4)
+        self.assertGreater(lo, 0.39)
+        self.assertLess(lo, 0.42)
+        self.assertGreater(hi, 0.58)
+        self.assertLess(hi, 0.61)
+        self.assertEqual(stocks.wilson_ci(0, 0), (None, None, None))
+
+    def test_measured_signal_evidence_reads_calibration_and_outcomes(self):
+        db = FakeDB([
+            ("FROM v_latest_calibration", [(0.057, 1.58, 21, "healthy")]),
+            ("FROM prediction_outcomes", [(1000, 480)]),
+        ])
+        ev = stocks.measured_signal_evidence(db, factor="growth", kind="screener_rank")
+        self.assertIsNotNone(ev)
+        self.assertAlmostEqual(ev["ic"], 0.057, places=3)
+        self.assertEqual(ev["n"], 1000)
+        line = stocks.format_measured_confidence(ev, coverage=0.92)
+        self.assertIn("EV-18", line)
+        self.assertIn("IC +0.057", line)
+        self.assertIn("t=+1.58, healthy", line)
+        self.assertIn("beat-bench 48.0%", line)
+        self.assertIn("n=1,000", line)
+        self.assertIn("completeness 92%", line)
+
+    def test_measured_signal_evidence_degrades_cleanly_when_unavailable(self):
+        def boom(_args):
+            raise RuntimeError("missing table")
+        db = FakeDB([("FROM v_latest_calibration", boom), ("FROM prediction_outcomes", boom)])
+        self.assertIsNone(stocks.measured_signal_evidence(db))
+
+
 if __name__ == "__main__":
     unittest.main()

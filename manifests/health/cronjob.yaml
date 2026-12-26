@@ -28,7 +28,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: health
-              image: local/marketdata-light:v4
+              image: local/marketdata-light:v5
               imagePullPolicy: Never
               command: ["python", "pipeline-health.py"]
               env:

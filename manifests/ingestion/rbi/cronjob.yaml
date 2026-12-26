@@ -37,7 +37,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fetcher
-              image: local/marketdata-light:v4
+              image: local/marketdata-light:v5
               imagePullPolicy: Never
               command: ["python", "rbi.py"]
               env:

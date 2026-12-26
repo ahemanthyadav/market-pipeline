@@ -39,11 +39,12 @@ if command -v flock >/dev/null 2>&1; then
   exec 9>"$STATE/.lock"
   flock -n 9 || { echo "nodewatch: another run holds the lock — exiting"; exit 0; }
 fi
-DRY=0; QUIET=0
+DRY=0; QUIET=0; MODE="${NODEWATCH_MODE:-local}"
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     --quiet)   QUIET=1 ;;
+    --remote)  MODE="remote" ;;
   esac
 done
 
@@ -97,10 +98,23 @@ next_wait="${REM_STEPS[$step_i]}"
 
 msg=""
 new_rem_idx="$rem_idx"
+active_nodes=$(( $(echo "$NODES" | wc -w) - ${#ignored_list[@]} ))
+# Remote site-down detection (AR-12, Vostro over Tailscale): if every active home node
+# AND k3s-api are unreachable simultaneously, emit one clear site-down alert.
+all_home_down=0
+if [ "$MODE" = "remote" ] && [ "$active_nodes" -gt 0 ] && [[ " $cur " == *" k3s-api "* ]]; then
+  down_nodes=0
+  for n in $NODES; do
+    if ! is_ignored "$n" && [[ " $cur " == *" $n "* ]]; then down_nodes=$((down_nodes + 1)); fi
+  done
+  [ "$down_nodes" -eq "$active_nodes" ] && all_home_down=1
+fi
 if [ "$cur" != "$prev" ]; then
   new_rem_idx=0
   if [ -n "$cur" ]; then
-    if [[ " $cur " == *" k3s-api "* ]] && [ "${#down[@]}" -gt 1 ]; then
+    if [ "$all_home_down" = 1 ]; then
+      msg="🏠 nodewatch (remote): HOME SITE DOWN (power or uplink loss — all home nodes + k3s-api unreachable)"
+    elif [[ " $cur " == *" k3s-api "* ]] && [ "${#down[@]}" -gt 1 ]; then
       msg="⚠️ nodewatch: CONTROL PLANE API DOWN → $cur"
     else
       msg="⚠️ nodewatch: DOWN → $cur"
@@ -110,7 +124,11 @@ if [ "$cur" != "$prev" ]; then
   fi
 elif [ -n "$cur" ] && [ $((now - lastsent)) -ge "$next_wait" ]; then
   new_rem_idx=$((rem_idx + 1))
-  msg="⚠️ nodewatch (reminder #${new_rem_idx}, still down): $cur"
+  if [ "$all_home_down" = 1 ]; then
+    msg="🏠 nodewatch (remote, reminder #${new_rem_idx}): HOME SITE STILL DOWN"
+  else
+    msg="⚠️ nodewatch (reminder #${new_rem_idx}, still down): $cur"
+  fi
 fi
 
 if [ "$QUIET" = 0 ] || [ -n "$msg" ]; then

@@ -3,7 +3,7 @@
 > **Purpose:** everything about the Marketfredbot Telegram channel — how the
 > deployed digest + alert pipeline is wired, how to operate and change it, and
 > the tiered menu of two-way/next-step upgrades with their real constraints.
-> **Live 2026-12-25 (v57):** Deployment (`telegram-bot`) and both CronJobs (`telegram-digest`, `telegram-alerts`) run `local/telegram-digest:v57` on `pi1`. Additions since `v47`:
+> **Live 2026-12-25 (v58):** Deployment (`telegram-bot`) and both CronJobs (`telegram-digest`, `telegram-alerts`) run `local/telegram-digest:v58` on `pi1`. Additions since `v47`:
 > - **`/openbb`** (`manifests/telegram/openbb_cmd.py`, backed by `openbb-api` Service on `minipc:6900`, `openbb` SDK removed from Pi image): delayed US quotes, prices, news, and profiles (`/openbb <symbol>` or `/openbb <price|quote|news|profile> <symbol>`; `"openbb"` registered in `router.ARG_COMMANDS`), formatted ≤ 38 chars (`PHONE_WIDTH`); Indian tickers redirect to `/stock`.
 > - **`/kronos [symbol]`** (`bot.py` `cmd_kronos`, `"kronos"` in `router.ARG_COMMANDS`, env `KRONOS_URL` from Secret `telegram-bot` key `kronos-url` → `minipc:8081/predict`): queries 128 daily bars from TimescaleDB (`stock_prices` / `index_prices`, default `^GSPC`), POSTs quantized tokens + timestamps to `minipc:8081/predict`, and reports live direction + logits summary (canaried on `^GSPC` and `PLTR` 2026-12-25).
 > - **Valuation cross-method reconciliation** (`stocks.py` `valuation_text`): renders outlier flags (`⚠️`) alongside the 15-method intrinsic panel.
@@ -56,7 +56,7 @@
 > uid 1000, and a no-send validation job built the digest from the live DB
 > (`DIGEST-BUILD-OK 873 chars`). First scheduled v24 digest/alerts: 2026-10-27 cycle.
 > Commands still unverified from the phone since v8 — see pending-tasks.
-> **Last live-verified: 2026-12-25 (v57):** Deployment + CronJobs on `local/telegram-digest:v57` — multi-user, ADR 0012;
+> **Last live-verified: 2026-12-25 (v58):** Deployment + CronJobs on `local/telegram-digest:v58` — multi-user, ADR 0012;
 > bot Running on pi1; `/openbb` + `/kronos` wired; `telegram-alerts` + `telegram-digest` on `v56`.
 > All text commands verified from phone: /stock, /valuation, /multibagger, /sectors, /top, /route, /ask, /world, /index, /sp500, /scorecard, /regime, /track, /watch, /digest, /status, /vix, /nifty, /sensex, /gold, /fii, /fx, /scores, /calibration, /methods, /fx, /macro, /digest.
 > **v2 verification:** (digest live-fire-delivered; alert chain

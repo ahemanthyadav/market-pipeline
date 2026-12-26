@@ -181,6 +181,11 @@ def _finish(job_name, started, rows, status, error):
          "UPDATE job_runs SET ended_at=now(), rows_written=%s, status=%s, error=%s "
          "WHERE job_name=%s AND started_at=%s",
          (rows, status, error, job_name, started))
+    # Populate provider_health with real per-run latency_ms when running against a live DB.
+    if os.environ.get("PGPASSWORD"):
+        latency_ms = max(0, int((datetime.now(timezone.utc) - started).total_seconds() * 1000))
+        record_provider_health(job_name, status, latency_ms=latency_ms,
+                               error_text=error, rows_written=rows)
 
 
 def _log(job_name, started, sql, params):
