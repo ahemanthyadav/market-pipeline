@@ -348,7 +348,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v21 | interest_rates DFF/T10Y2Y/BAMLH0A0HYM2 + ECBDFR/ECBMRRFR/IUDSOIA/IRSTCI01JPM156N + bond_yields DGS2/10/30 |
 | news-fetcher | 45 23 * * * | local/marketdata-light:v5 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v3 (TX2 only) | news_sentiment |
-| ta-compute | 30 0 * * * | local/marketdata-data:v21 | technical_indicators |
+| ta-compute | 30 0 * * * | local/ta-compute-rust:v2 | technical_indicators (Rust rewrite: 4 s / 7.2 MB RSS on pi2 vs 14.4 s / 97.9 MB Python; 32Mi/64Mi) |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | /var/lib/market-data/backups on pi3 |
 | pipeline-health | 0 1,7,13,19 * * * | local/marketdata-light:v5 | pipeline_heartbeat (v7: **19 feeds** incl. rbi, llm_narrative, llm_gateway, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12 h every 6h; weekend-safe 96 h on stock prices/scores) |
 | intraday-fetcher | 10 * * * * | local/marketdata-data:v21 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |

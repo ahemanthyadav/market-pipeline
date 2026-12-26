@@ -19,6 +19,7 @@ use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::process;
+use std::time::Instant;
 
 const MIN_BARS: usize = 50;
 
@@ -173,15 +174,29 @@ fn pg_connect() -> Result<Client, String> {
     cfg.connect(NoTls).map_err(|e| format!("pg connect: {e}"))
 }
 
-fn record_job_run(client: &mut Client, started: DateTime<Utc>, status: &str, rows: i32, err: Option<&str>) {
-    let _ = client.execute(
+fn record_job_run(client: &mut Client, started: DateTime<Utc>, status: &str, rows: i64, err: Option<&str>) {
+    if let Err(e) = client.execute(
         "INSERT INTO job_runs (job_name, started_at, ended_at, status, rows_written, error) \
          VALUES ('ta-compute', $1, now(), $2, $3, $4)",
         &[&started, &status, &rows, &err],
-    );
+    ) {
+        eprintln!("WARN job_runs bookkeeping failed: {e}");
+    }
+}
+
+fn peak_rss_mb() -> Option<f64> {
+    let f = File::open("/proc/self/status").ok()?;
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb / 1024.0);
+        }
+    }
+    None
 }
 
 fn run_db() -> Result<i32, String> {
+    let t0 = Instant::now();
     let started = Utc::now();
     let mut client = pg_connect()?;
     let ticker_rows = client
@@ -235,10 +250,16 @@ fn run_db() -> Result<i32, String> {
         computed += 1;
     }
     tx.commit().map_err(|e| format!("commit: {e}"))?;
-    println!("computed indicators for {computed} tickers, skipped {skipped}");
+    let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let rss_s = peak_rss_mb()
+        .map(|m| format!("{m:.1}MB"))
+        .unwrap_or_else(|| "n/a".to_string());
+    println!(
+        "TA-COMPUTE-OK tickers={computed} skipped={skipped} wall_ms={wall_ms:.1} peak_rss={rss_s}"
+    );
     let status = if computed > 0 { "ok" } else { "fail" };
     let err = if computed > 0 { None } else { Some("zero tickers computed") };
-    record_job_run(&mut client, started, status, computed, err);
+    record_job_run(&mut client, started, status, i64::from(computed), err);
     if computed == 0 {
         return Err("zero tickers computed".to_string());
     }

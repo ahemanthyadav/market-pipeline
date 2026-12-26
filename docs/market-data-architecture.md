@@ -647,7 +647,7 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v21 | interest_rates DFF/T10Y2Y/BAMLH0A0HYM2 + ECBDFR/ECBMRRFR/IUDSOIA/IRSTCI01JPM156N + bond_yields DGS2/10/30 |
 | news-fetcher | 45 23 * * * | local/marketdata-light:v5 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v3 (TX2 only) | news_sentiment |
-| ta-compute | 30 0 * * * | local/marketdata-data:v21 | technical_indicators |
+| ta-compute | 30 0 * * * | local/ta-compute-rust:v2 | technical_indicators (Rust rewrite: 4 s / 7.2 MB RSS on pi2 vs 14.4 s / 97.9 MB Python) |
 | headline-ner | 45 0 * * * | local/marketdata-light:v5 (TX2 only) | headline_entities + headline_events (ADR 0010) |
 | rbi-fetcher | 0 7 * * * | local/marketdata-light:v5 | interest_rates (IN_* policy rates) + bond_yields (IN_GS_*) |
 | telegram-digest | 0 8 * * * (Asia/Kolkata) | local/telegram-digest:v58 (pinned pi1) | Telegram digest (read-only) |
