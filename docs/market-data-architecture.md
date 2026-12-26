@@ -7,7 +7,7 @@
 > (`:6900`), `kube-state-metrics` (`llm` ns), and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v2`, amd64)
 > are pinned to `minipc`; `telegram-bot` (`v56`) and `marketview` (`v17`) run on `pi1`; `llm-prometheus`,
 > `alertmanager`, and `pg-backup` run on `pi3`; `timescaledb-0` and `llm-gateway` run on `tx2`. Floating jobs run
-> `local/marketdata-data:v19` (21 jobs; `sdmx-fetcher` and `edgar-fetcher` deleted, ECB/BoE/BoJ rates added to `rates-fetcher`) and
+> `local/marketdata-data:v20` (21 jobs; `sdmx-fetcher` and `edgar-fetcher` deleted, ECB/BoE/BoJ rates added to `rates-fetcher`) and
 > `local/marketdata-light:v3` (11 jobs). 2026-12-24 incident closed except owner F7 (`velero/minio`).
 > Doc map: this file = **architecture** (what the system is);
 > `market-data-pipeline-plan.md` = design history + build log;
@@ -631,41 +631,41 @@ layer (JOINs on ticker/symbol), not in DDL.*
 
 | CronJob | Schedule | Image | Writes to |
 |---|---|---|---|
-| nse-fetcher | 15 11 * * * | local/marketdata-data:v19 | index_prices (11 Indian indices: 9 Yahoo + ^CNXAUTO/^CNXFMCG NSE-direct since 2026-10-26) |
+| nse-fetcher | 15 11 * * * | local/marketdata-data:v20 | index_prices (11 Indian indices: 9 Yahoo + ^CNXAUTO/^CNXFMCG NSE-direct since 2026-10-26) |
 | fiidii-fetcher | 0 14 * * * | local/marketdata-light:v3 | capital_flows (FII/DII net) |
 | factors-fetcher | 0 11 * * 1 | local/marketdata-light:v3 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
-| membership-history | 30 11 2 * * | local/marketdata-data:v19 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
-| stock-valuation | 10 2 * * * | local/marketdata-data:v19 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
-| prediction-tracker | 40 2 * * * | local/marketdata-data:v19 | prediction_snapshots + prediction_outcomes (schema 18: write-once daily claims, resolved at 30/91/182d vs adjusted returns, benchmark-relative) |
+| membership-history | 30 11 2 * * | local/marketdata-data:v20 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
+| stock-valuation | 10 2 * * * | local/marketdata-data:v20 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
+| prediction-tracker | 40 2 * * * | local/marketdata-data:v20 | prediction_snapshots + prediction_outcomes (schema 18: write-once daily claims, resolved at 30/91/182d vs adjusted returns, benchmark-relative) |
 | ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v3 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
-| earnings-calendar | 0 12 * * 0 | local/marketdata-data:v19 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
-| accuracy-check | 30 12 * * 0 | local/marketdata-data:v19 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
+| earnings-calendar | 0 12 * * 0 | local/marketdata-data:v20 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
+| accuracy-check | 30 12 * * 0 | local/marketdata-data:v20 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
 | research-watcher | 0 13 * * 1 | local/marketdata-light:v3 | research_items (ADR 0031: weekly paper collector — JF/JFE peer-reviewed feeds + NBER + arXiv; venue-tier + keyword scoring; append-only, never edits the curated Strategy Lab tiers) |
-| yfinance-fetcher | 30 22 * * * | local/marketdata-data:v19 | index_prices (29 tickers) |
-| fx-fetcher | 0 23 * * * | local/marketdata-data:v19 | fx_rates (10 pairs) |
-| yields-fetcher | 15 23 * * * | local/marketdata-data:v19 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
-| rates-fetcher | 20 23 * * * | local/marketdata-data:v19 | interest_rates DFF/T10Y2Y/BAMLH0A0HYM2 + ECBDFR/ECBMRRFR/IUDSOIA/IRSTCI01JPM156N + bond_yields DGS2/10/30 |
+| yfinance-fetcher | 30 22 * * * | local/marketdata-data:v20 | index_prices (29 tickers) |
+| fx-fetcher | 0 23 * * * | local/marketdata-data:v20 | fx_rates (10 pairs) |
+| yields-fetcher | 15 23 * * * | local/marketdata-data:v20 | bond_yields (^TNX/^FVX/^TYX/^IRX) |
+| rates-fetcher | 20 23 * * * | local/marketdata-data:v20 | interest_rates DFF/T10Y2Y/BAMLH0A0HYM2 + ECBDFR/ECBMRRFR/IUDSOIA/IRSTCI01JPM156N + bond_yields DGS2/10/30 |
 | news-fetcher | 45 23 * * * | local/marketdata-light:v3 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v2 (TX2 only) | news_sentiment |
-| ta-compute | 30 0 * * * | local/marketdata-data:v19 | technical_indicators |
+| ta-compute | 30 0 * * * | local/marketdata-data:v20 | technical_indicators |
 | headline-ner | 45 0 * * * | local/marketdata-light:v3 (TX2 only) | headline_entities + headline_events (ADR 0010) |
 | rbi-fetcher | 0 7 * * * | local/marketdata-light:v3 | interest_rates (IN_* policy rates) + bond_yields (IN_GS_*) |
 | telegram-digest | 0 8 * * * (Asia/Kolkata) | local/telegram-digest:v56 (pinned pi1) | Telegram digest (read-only) |
 | telegram-alerts | 45 2 * * * (node-local) | local/telegram-digest:v56, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only; silent when nothing changed) |
 | llm-narrative | 40 7 * * * (Asia/Kolkata) | local/marketdata-light:v3 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
 | news-embed | 0 1 * * * | local/marketdata-light:v3 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
-| ml1-anomalies | 0 14 * * * | local/marketdata-data:v19 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
-| ml3-volatility | 0 3 * * * | local/marketdata-data:v19 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
+| ml1-anomalies | 0 14 * * * | local/marketdata-data:v20 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
+| ml3-volatility | 0 3 * * * | local/marketdata-data:v20 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | pi3 SSD dumps |
 | pipeline-health | 0 13 * * * | local/marketdata-light:v3 | pipeline_heartbeat (v7: 19 feeds incl. rbi, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12h) |
-| intraday-fetcher | 10 * * * * | local/marketdata-data:v19 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |
-| universe-refresh | 0 9 * * 0 | local/marketdata-data:v19 | universe_constituents + ticker_names (998) |
-| stock-prices | 30 23 * * * | local/marketdata-data:v19 | stock_prices (5d window) |
-| stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v19 | stock_fundamentals (EDGAR US + yfinance NSE) |
-| stock-metrics | 0 2 * * * | local/marketdata-data:v19 | stock_metrics_daily |
-| stock-screener | 15 2 * * * | local/marketdata-data:v19 | stock_scores + screening_runs |
-| stock-report | 30 2 * * * | local/marketdata-data:v19 | stock_reports (top-25/universe + digest) |
-| nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v19 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed (verified 2026-11-15)** |
+| intraday-fetcher | 10 * * * * | local/marketdata-data:v20 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |
+| universe-refresh | 0 9 * * 0 | local/marketdata-data:v20 | universe_constituents + ticker_names (998) |
+| stock-prices | 30 23 * * * | local/marketdata-data:v20 | stock_prices (5d window) |
+| stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v20 | stock_fundamentals (EDGAR US + yfinance NSE) |
+| stock-metrics | 0 2 * * * | local/marketdata-data:v20 | stock_metrics_daily |
+| stock-screener | 15 2 * * * | local/marketdata-data:v20 | stock_scores + screening_runs |
+| stock-report | 30 2 * * * | local/marketdata-data:v20 | stock_reports (top-25/universe + digest) |
+| nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v20 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed (verified 2026-11-15)** |
 | bls-fetcher | 30 0 * * * | local/marketdata-openbb:v2 (minipc, amd64) | interest_rates (BLS CPI by category via OpenBB bls provider, no key required) |
 | cftc-fetcher | 35 23 * * * | local/marketdata-openbb:v2 (minipc, amd64) | capital_flows (CFTC COT non-commercial positioning via OpenBB cftc provider) |
 | deribit-fetcher | 25 0 * * * | local/marketdata-openbb:v2 (minipc, amd64) | index_prices (Deribit daily crypto index OHLC via OpenBB deribit provider) |

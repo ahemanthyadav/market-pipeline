@@ -25,7 +25,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fetcher
-              image: local/marketdata-data:v19
+              image: local/marketdata-data:v20
               imagePullPolicy: Never
               command: ["python", "nse-indices.py"]
               env:

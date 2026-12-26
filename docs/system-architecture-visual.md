@@ -91,9 +91,9 @@ flowchart TB
 | Node | Role | Runs |
 |------|------|------|
 | minipc (k3s-cp) | Control plane (N100, 16 GB, amd64) | k3s server, Grafana (11 dashboards), `openbb-api` (`:6900`), `kube-state-metrics` (`llm` ns), 9 OpenBB CronJobs (`openbb:v2`), host Kronos ONNX (`:8081`), `k3s-watchdog.sh` |
-| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v56`), `telegram-digest`, `telegram-alerts`, `marketview` (`v17`), floating ingestion (`data:v19` / `light:v3`) |
-| pi2 | Worker — CPU ingestion | Floating ingestion (`data:v19` / `light:v3`), `llm-redis` |
-| pi3 | Worker — backup + monitoring + ingestion | `pg-backup`, `alertmanager`, `llm-prometheus`, floating ingestion (`data:v19` / `light:v3`) |
+| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v56`), `telegram-digest`, `telegram-alerts`, `marketview` (`v17`), floating ingestion (`data:v20` / `light:v3`) |
+| pi2 | Worker — CPU ingestion | Floating ingestion (`data:v20` / `light:v3`), `llm-redis` |
+| pi3 | Worker — backup + monitoring + ingestion | `pg-backup`, `alertmanager`, `llm-prometheus`, floating ingestion (`data:v20` / `light:v3`) |
 | TX2 | GPU/tainted + DB host | TimescaleDB, `sentiment-scorer`, `headline-ner`, `llm-gateway` (`llm` ns), `arm64` image builds |
 | pi0 | DNS + out-of-cluster watcher (outside k8s) | Pi-hole + unbound + `nodewatch.sh` |
 | Admin | Management | kubectl, ops-tools, OpenBB Terminal, `market-analyst`, `amd64` builds |
@@ -367,7 +367,7 @@ flowchart LR
 | Image | Node(s) | Used by |
 |-------|---------|---------|
 | `local/marketdata-light:v3` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health (v7), fiidii-fetcher, ml7b-per-symbol, research-watcher, fdi-watch |
-| `local/marketdata-data:v19` | pi1/pi2/pi3 (+ tarball on TX2) | 21 floating arm64 CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, rates-fetcher incl. ECB/BoE/BoJ, screener chain, fundamentals, metrics, report, valuation, prediction-tracker, ta-compute, ml1/ml3) |
+| `local/marketdata-data:v20` | pi1/pi2/pi3 (+ tarball on TX2) | 21 floating arm64 CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, rates-fetcher incl. ECB/BoE/BoJ, screener chain, fundamentals, metrics, report, valuation, prediction-tracker, ta-compute, ml1/ml3) |
 | `local/marketdata-openbb:v2` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) + `openbb-api` Deployment (`:6900`) |
 | `local/marketdata-ml:v2` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
