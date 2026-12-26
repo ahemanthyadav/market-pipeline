@@ -326,15 +326,15 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
 - **Single image source of truth is now three nodes** (pi1, pi2, pi3). Every data/light image cycle must be imported on
   **all three**, or floating jobs start failing with `ErrImageNeverPull` on whichever node the scheduler picks.
 
-## 5. Current state (live check 2026-12-25)
+## 5. Current state (live check 2026-12-26)
 
-- **Nodes (2026-12-25):** k3s-cp (node `minipc`, N100 bare metal) is the control plane, Ready, tainted `CriticalAddonsOnly=true:NoExecute`;
+- **Nodes (2026-12-26):** k3s-cp (node `minipc`, N100 bare metal) is the control plane, Ready, tainted `CriticalAddonsOnly=true:NoExecute`;
   workers pi1/pi2/pi3/tx2 Ready against k3s-cp; orin1/orin2 **removed from k3s (2026-12-14)**, standalone systemd+Docker voice services;
   pi0 up (not a k3s node).
   Versions: server k3s-cp v1.37.2+k3s1; agents pi1/pi2/pi3 v1.37.2; tx2 pinned v1.35.3+k3s1 (cgroup v1).
-- **CronJobs (46 CronJobs in `manifests/` and live cluster):** all 45 active, 0 suspended (`sdmx-fetcher` and `edgar-fetcher` deleted 2026-12-25); all 21 data jobs on `local/marketdata-data:v22`, all 11 light jobs on `local/marketdata-light:v5`, **9 OpenBB jobs live on `minipc`** (`local/marketdata-openbb:v3`, 9/9 live canaries passed 2026-12-25), 2 telegram jobs on `local/telegram-digest:v58`, `sentiment-scorer` (`ml:v3`), `pg-backup`.
-- **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (`grafana/grafana:12.2.0`, minipc), `openbb-api` (`local/marketdata-openbb:v3`, minipc `:6900`), `kube-state-metrics` (minipc, ns `llm`), `telegram-bot` (`local/telegram-digest:v58`, pi1), `marketview` (`local/marketview:v18`, pi1),
-  `llm-gateway` (tx2, ns `llm`), `llm-prometheus` (tx2, ns `llm`), `llm-redis` (tx2, ns `llm`), `alertmanager` (pi3, ns `llm`), `llm-node-exporter` (5/5, ns `llm`).
+- **CronJobs (46 CronJobs in `manifests/` and live cluster):** all 46 active, 0 suspended (`sdmx-fetcher` and `edgar-fetcher` deleted 2026-12-25; `classifier-loop` added 2026-12-26); 17 data jobs on `local/marketdata-data:v22`, 5 heavy pure-DB jobs on `local/marketdata-rust:v3` (ADR 0034), 11 light jobs on `local/marketdata-light:v5`, **9 OpenBB jobs live on `minipc`** (`local/marketdata-openbb:v3`, 9/9 live canaries passed 2026-12-25), 2 telegram jobs on `local/telegram-digest:v58`, `sentiment-scorer` (`ml:v3`), `pg-backup`. All 46 CronJobs carry `NODE_NAME` Downward API telemetry (`job_runs.peak_rss_mb` + `node_name`, schema 34).
+- **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (`grafana/grafana:12.2.0`, minipc), `openbb-api` (`local/marketdata-openbb:v3`, minipc `:6900`), `loki` (minipc), `kube-state-metrics` (minipc, ns `llm`), `telegram-bot` (`local/telegram-digest:v58`, pi1), `marketview` (`local/marketview:v19`, pi1),
+  `llm-gateway` (tx2, ns `llm`), `llm-prometheus` (tx2, ns `llm`), `llm-redis` (tx2, ns `llm`), `alertmanager` (pi3, ns `llm`), `llm-node-exporter` (5/5, ns `llm`), `fluent-bit` (5/5).
 - **2026-12-24 incident closed (except owner F7 `velero/minio`):** `fetch-data` deleted live, Pi kubelet memory protection (F6) active on `pi1`/`pi2`/`pi3`, fresh DB dump (`marketdata-2026-12-25.dump`, 612 MB) and k3s backup landed, news/sentiment chain fresh (`2026-12-25`) — see `incident-2026-12-24-fetch-data-memory-cascade.md`.
 
 ## 6. Keeping this file true

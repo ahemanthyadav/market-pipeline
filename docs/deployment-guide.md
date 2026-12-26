@@ -4,7 +4,7 @@
 > cluster, validated, documented". This is the wrapper; the copy-paste depth
 > lives in the ops manual (§6 image cycle, §7 health checklist, §8 recovery)
 > and the skills (`cluster-mutation`, `canary-validate`, `commit-and-changelog`).
-> **Last verified: 2026-12-26** (`local/marketdata-data:v22` + `local/marketdata-light:v5` rolled to `pi1`/`pi2`/`pi3`; `local/marketdata-openbb:v3` amd64 + `openbb-api` + `kube-state-metrics` live on `minipc`; `telegram-digest:v58` + `marketview:v18` live on `pi1`).
+> **Last verified: 2026-12-26** (`local/marketdata-data:v22` + `local/marketdata-rust:v3` + `local/marketdata-light:v5` rolled to `pi1`/`pi2`/`pi3`; `local/marketdata-openbb:v3` amd64 + `openbb-api` + `loki` + `kube-state-metrics` live on `minipc`; `telegram-digest:v58` + `marketview:v19` live on `pi1`).
 
 ## 0. What "deploy" means here
 

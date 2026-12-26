@@ -1,14 +1,15 @@
 # Market Data Pipeline — System Architecture
 
-> **Status:** live in production on the home k3s cluster. Reconciled with `manifests/` **2026-12-25**
+> **Status:** live in production on the home k3s cluster. Reconciled with `manifests/` **2026-12-26**
 > (46 CronJobs in `manifests/`; `ops-tools/workloads.py --check` keeps the tables honest).
-> **Live state (2026-12-25):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers,
+> **Live state (2026-12-26):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers,
 > Pi kubelet memory protection F6 active; Orins run voice-services standalone, no k3s). `grafana`, `openbb-api`
-> (`:6900`), `kube-state-metrics` (`llm` ns), and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v3`, amd64)
-> are pinned to `minipc`; `telegram-bot` (`v56`) and `marketview` (`v17`) run on `pi1`; `llm-prometheus`,
-> `alertmanager`, and `pg-backup` run on `pi3`; `timescaledb-0` and `llm-gateway` run on `tx2`. Floating jobs run
-> `local/marketdata-data:v22` (21 jobs; `sdmx-fetcher` and `edgar-fetcher` deleted, ECB/BoE/BoJ rates added to `rates-fetcher`) and
-> `local/marketdata-light:v5` (11 jobs). 2026-12-24 incident closed except owner F7 (`velero/minio`).
+> (`:6900`), `loki`, `kube-state-metrics` (`llm` ns), and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v3`, amd64)
+> are pinned to `minipc`; `telegram-bot` (`v58`) and `marketview` (`v19`) run on `pi1`; `alertmanager` and
+> `pg-backup` run on `pi3`; `timescaledb-0`, `llm-gateway`, and `llm-prometheus` run on `tx2`; `fluent-bit` and
+> `llm-node-exporter` run on 5/5 nodes. Floating Pi jobs run `local/marketdata-data:v22` (17 jobs),
+> `local/marketdata-rust:v3` (5 heavy pure-DB jobs, ADR 0034), and `local/marketdata-light:v5` (11 jobs).
+> 2026-12-24 incident closed except owner F7 (`velero/minio`).
 > Doc map: this file = **architecture** (what the system is);
 > `market-data-pipeline-plan.md` = design history + build log;
 > `market-data-pipeline-operations-manual.md` = runbooks + copy-paste commands;

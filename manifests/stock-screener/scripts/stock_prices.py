@@ -16,8 +16,12 @@ the DQ-4 mixed conventions.
 Split handling (DQ-1, 2026-10-14): Yahoo back-adjusts OHLC for splits/spin-offs but our
 older rows keep the pre-split scale. The daily pull asks for actions and, when a symbol
 shows a non-zero 'Stock Splits' in the 5-day window, re-fetches that symbol's full
-history and rewrites it (same idempotent DELETE+INSERT per (symbol, ts)). Capped at
-SPLIT_RESYNC_MAX symbols per run (a Yahoo glitch must not turn into a mass backfill).
+history and rewrites it. Capped at SPLIT_RESYNC_MAX symbols per run (a Yahoo glitch must
+not turn into a mass backfill). Since v22 (2026-12-26): full-history writes (split/
+restatement resync and BACKFILL='max') pass full_replace=True to range-DELETE
+[min_ts, max_ts] before inserting, so orphan bars Yahoo drops on restatement (e.g. Sunday
+NSE Diwali Muhurat sessions like 2026-11-08, which left 3 pre-split spikes on BOSCHLTD.NS/
+CHOICEIN.NS/TECHM.NS) cannot survive at stale pre-split prices.
 
 Since v12 (2026-10-18):
 - adj_close = OUR total-return close (adj_series(): close x dividend factors), recomputed

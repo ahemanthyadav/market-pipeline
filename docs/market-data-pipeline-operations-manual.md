@@ -1,7 +1,7 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-12-26** (46 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; 16 data jobs live on `local/marketdata-data:v22` including weekly `classifier-loop`; 5 heavy pure-DB Pi jobs unified into Rust image `local/marketdata-rust:v3` per ADR 0034 with `job_runs.peak_rss_mb` + `node_name` telemetry, schema 34, and Grafana **Pipeline Performance** dashboard + `job-runtime-regression` alert; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v58` + `marketview:v18` on `pi1`; `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
-> **Last live cluster check: 2026-12-26** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 46 CronJobs in cluster (all 46 active, 0 suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics` all Running, `pipeline_heartbeat` v7 live (`headline_embeddings` 99.7% on `@cf/baai/bge-m3` 1024-dim, schema 30 `vector(1024)`; schema 33 `stock_valuations.lbo` live), all 5 Rust pure-DB Pi jobs canary-verified on `pi2` (~42 s combined vs ~15.7 min Python avg; ADR 0034), fresh DB dump `marketdata-2026-12-26.dump` and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
+> **Reconciled with `manifests/` 2026-12-26** (46 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; 17 data jobs live on `local/marketdata-data:v22` including weekly `classifier-loop`; 5 heavy pure-DB Pi jobs unified into Rust image `local/marketdata-rust:v3` per ADR 0034 with `job_runs.peak_rss_mb` + `node_name` telemetry, schema 34, and Grafana **Pipeline Performance** dashboard + `job-runtime-regression` alert; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v58` + `marketview:v19` on `pi1`; `loki` + `fluent-bit` + `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
+> **Last live cluster check: 2026-12-26** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 46 CronJobs in cluster (all 46 active, 0 suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics`/`loki` all Running, `pipeline_heartbeat` v7 live (`headline_embeddings` 99.7% on `@cf/baai/bge-m3` 1024-dim, schema 30 `vector(1024)`; schema 33 `stock_valuations.lbo` live), all 5 Rust pure-DB Pi jobs canary-verified on `pi2` (~42 s combined vs ~15.7 min Python avg; ADR 0034), `marketdata-data:v22` live on `pi1`/`pi2`/`pi3` (17 data jobs; full data/calculation audit passed with `max_rel_err = 0.00e+00` on independent recompute after cleaning 3 orphan 2026-11-08 pre-split NSE bars), fresh DB dump `marketdata-2026-12-26.dump` and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
 > active fetcher; data current through Friday 2026-11-06 (markets closed weekend). See §9 for the full runbook entries.
@@ -488,6 +488,30 @@ feed is ever wired in. **NSE `DUMMY*` rows** are placeholders NSE parks in index
 (QRVO, BLFS, LEG, HLX, CWEN-A, ACA, RAMP, INDV, LXP on 2026-11-13; NWE from 2026-11-19) stay `active` until Wikipedia updates;
 they are never scored (no fresh price), so this is a few wasted Yahoo calls, not a data error.
 
+**NSE Muhurat / weekend orphan bars after stock splits (caught & fixed 2026-12-26, `marketdata-data:v22`):**
+Yahoo emitted a Sunday `2026-11-08` (NSE Diwali Muhurat Trading) bar for 741 NSE tickers, then omitted `2026-11-08`
+when restating full history after subsequent splits. Because `stock_prices.py` previously deleted only dates present
+in the incoming DataFrame, 3 pre-split orphan rows survived (`BOSCHLTD.NS` `50,800` vs `~2,500` [20×, inflating
+`vol_180d` to `22.56 → 0.4312`], `CHOICEIN.NS` `751.95` vs `~374` [2×], `TECHM.NS` `1,829.90` vs `~915` [2×]). Cleaned in DB
+(plus `MKTX` `2026-12-17` Yahoo `open=0.0 → NULL`), recomputed via Rust `stock-metrics`/`ml3-volatility`/`stock-screener`
+(`vol_180d > 5.0` = `0`, `vol_forecasts > 1.0` = `0`, 365d round-trip spikes = `0`), and patched `stock_prices.py`
+(`full_replace=True` range-delete `ts >= min_ts AND ts <= max_ts` on split/restatement resync and `BACKFILL=max`).
+
+**Data-validation audit & DQ tooling fixes (2026-12-26, `marketdata-data:v22`):** Full live audit across all 9
+data/calculation layers confirmed mathematical exactness (`max_rel_err = 0.00e+00` on independent Python recomputation
+of `^GSPC` TA 9/9, `AAPL`/`RELIANCE.NS` `stock_metrics_daily` 12/12, `stock_scores` formula 5/5 universes,
+`stock_valuations` upside across 2,122 valued names; 0 NaNs/Infs across 83,406 resolved `prediction_outcomes`;
+`corr(ewma, garch) = 0.9882`, `corr(garch, gjr) = 0.9983`). Also fixed two DQ-job bugs in `v22`:
+- `ops-tools/ml1.py`: pass `format="ISO8601"` to `pd.to_datetime()` in `fetch_heartbeat()`/`fetch_prices()` so pandas 2.x
+  does not coerce microsecond Postgres timestamps (`headline_embeddings`, `stock_fundamentals`) to `NaT` (canary:
+  `feed_drop: 0`, eliminating 2 false critical alerts; `249.3 MB` RSS on `pi1`).
+- `accuracy_check.py`: use authenticated FRED JSON API via optional `fred-api` Secret in `fred_sp500()` (public
+  `fredgraph.csv` stalled/timed out at `0 checked`; canary: Check D `9 checked, 0 > 0.5% off`), and align Check B
+  `SECTOR_SQL` to `valuation.py`'s `500 days` `stock_fundamentals` lookback hoisted into a single CTE (`~62 s → 0.80 s`;
+  `44.66 MB` RSS on `pi2`). Note: `bond_yields` stores US `total_public_debt` (USD) and `interest_rates` stores `Fuel oil`
+  by design; 5 dual-listed S&P symbols (`CORT`/`EAT`/`FORM`/`GKOS`/`PAYC` active in both `SP400` and `SP600`) overwrite
+  `universe` on the `(symbol, ts)` PK in `stock_scores`.
+
 ## 6. Database reference
 
 **DB facts (2026-10-18):** pod QoS `Guaranteed` (1 CPU / 2 Gi) with a `pg_isready` readiness probe (AR-4);
@@ -687,7 +711,7 @@ regenerated); data v9/v10, telegram v43/v44 and ml v1 stay as rollbacks. The voi
 orin1 and exist only in its docker + containerd stores — they are not in this archive (rebuild from
 `manifests/voice/*/` with the pinned `requirements.txt`).
 
-**Live set 2026-12-26 (ADR 0034 unified Rust image):** `marketdata-data:v22` (v21 kept as rollback), `marketdata-light:v5`, `marketdata-ml:v3`, `telegram-digest:v58`, `marketview:v18`, plus the single unified ARM64 Rust image in `/mnt/tx2-ssd/image-tarballs/` (`SHA256SUMS.all` current):
+**Live set 2026-12-26 (ADR 0034 unified Rust image + `data:v22`):** `marketdata-data:v22` (`276 MB`, 17 data jobs, 30/30 md5 OK; `v21` kept as rollback), `marketdata-light:v5` (11 light jobs), `marketdata-ml:v3` (`sentiment-scorer`), `telegram-digest:v58`, `marketview:v19`, plus the single unified ARM64 Rust image in `/mnt/tx2-ssd/image-tarballs/` (`SHA256SUMS.all` current):
 - `marketdata-rust-v3.tar.gz` (30 MB, 101.8 MiB unpacked — all 5 binaries: `ta-compute`, `stock-metrics`, `ml3-volatility`, `stock-screener`, `prediction-tracker`, with `job_runs.peak_rss_mb` + `node_name` telemetry)
 
 ### 6.1 Rust ARM64 image rebuild cycle (`rust/*`, ADR 0034)
