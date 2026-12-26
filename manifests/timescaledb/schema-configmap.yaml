@@ -1344,3 +1344,7 @@ data:
     -- 2026-12-26: allow telegram-digest and telegram-alerts (role telegram_app) to
     -- record their own execution heartbeats in public.job_runs via mdjob.run_main.
     GRANT INSERT, UPDATE ON public.job_runs TO telegram_app;
+  33-stock-valuations-lbo.sql: |
+    -- 2026-12-26: add missing lbo column to stock_valuations (referenced by
+    -- valuation.py INSERT and telegram stocks.py SELECT; idempotent).
+    ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS lbo DOUBLE PRECISION;

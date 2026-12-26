@@ -420,6 +420,7 @@ class EV10To14Test(unittest.TestCase):
                     ("total_revenue", pe_s, 91, f, 100.0),
                     ("ocf", pe_s, 91, f, ocf),
                     ("capex", pe_s, 91, f, 5.0),
+                    ("dividends_paid", pe_s, 91, f, 2.0 if sym == "A" else 0.0),
                     ("eps", pe_s, 91, f, ni / sh),
                     ("shareholder_equity", pe_s, 0, f, 100.0),
                     ("total_debt", pe_s, 0, f, 40.0),
@@ -444,6 +445,7 @@ class EV10To14Test(unittest.TestCase):
         self.assertGreater(fp["accruals"].loc[last, "A"], fp["accruals"].loc[last, "B"])
         self.assertGreater(fp["share_issuance"].loc[last, "A"], fp["share_issuance"].loc[last, "B"])
         self.assertGreater(fp["f_score"].loc[last, "A"], fp["f_score"].loc[last, "B"])
+        self.assertGreater(fp["net_payout_yield"].loc[last, "A"], fp["net_payout_yield"].loc[last, "B"])
 
 
 if __name__ == "__main__":

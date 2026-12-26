@@ -450,13 +450,13 @@ def report(results, table, start):
 # are dropped, so the panel never sees a number the market did not have at the time.
 PIT_SOURCES = ("edgar", "nse_cons", "nse_sa")
 PIT_METRICS = ("eps", "net_income", "operating_income", "total_revenue", "gross_profit",
-               "ocf", "capex", "shareholder_equity", "total_debt", "total_assets",
+               "ocf", "capex", "dividends_paid", "shareholder_equity", "total_debt", "total_assets",
                "current_assets", "current_liabilities", "shares_outstanding",
                "profit_before_tax", "finance_costs")
 FLOW = ("eps", "net_income", "operating_income", "total_revenue", "gross_profit",
-        "ocf", "capex", "profit_before_tax", "finance_costs")
+        "ocf", "capex", "dividends_paid", "profit_before_tax", "finance_costs")
 INSTANT = ("shareholder_equity", "total_debt", "total_assets", "current_assets", "current_liabilities")
-EV10_14 = ("gpa", "op_prof", "asset_growth", "accruals", "share_issuance", "f_score")
+EV10_14 = ("gpa", "op_prof", "asset_growth", "accruals", "share_issuance", "f_score", "net_payout_yield")
 STALE_DAYS = 456          # ~15 months: an older fact counts as missing
 SUE_N, SUE_MIN = 8, 4     # sigma over the prior 8 seasonal differences, at least 4
 SUE_HOLD_DAYS = 91        # a surprise is "live" for ~60 trading days after its filing
@@ -712,13 +712,16 @@ def fundamental_panels(fin, splits, me, symbols, close_me):
             "fcf_yield": ratio(ocf - P(t4, "capex").abs(), mcap),
             "roe": ratio(ni, eq), "op_margin": ratio(oi, rev),
             "low_de": -ratio(debt, eq),
-            # EV-10..14 (higher = better):
+            # EV-10..14 + G-21 net payout yield (higher = better):
             "gpa": ratio(gp, ta),
             "op_prof": ratio(oi, eq),
             "asset_growth": -ratio(ta - ta_prev, ta_prev),
             "accruals": -ratio(ni - ocf, ta),
             "share_issuance": -ratio(sh_p - sh_prev, sh_prev),
-            "f_score": f_score}
+            "f_score": f_score,
+            # G-21 net payout yield (Boudoukh et al. 2007): dividend yield + net buyback yield
+            "net_payout_yield": ratio(P(t4, "dividends_paid").abs().fillna(0.0), mcap)
+                                - ratio(sh_p - sh_prev, sh_prev)}
     # India (NSE results): income statement only — no balance sheet, no share count.
     #   value  = TTM EPS / price;  quality = EBIT margin, interest cover (EBIT / finance costs)
     eps = P(t4, "eps")

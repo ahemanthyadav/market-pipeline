@@ -289,8 +289,8 @@ def main(argv=None):
             with conn.cursor() as cur:
                 if args.from_snapshots:
                     cur.execute(
-                        "SELECT ts::date, symbol FROM universe_membership_snapshots "
-                        "WHERE universe = %s ORDER BY ts, symbol", (UNIVERSE,))
+                        "SELECT snapshot_date, symbol FROM universe_membership_snapshots "
+                        "WHERE universe = %s ORDER BY snapshot_date, symbol", (UNIVERSE,))
                     by_dt = {}
                     for dt_v, sym in cur.fetchall():
                         by_dt.setdefault(dt_v, set()).add(sym)
