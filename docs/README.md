@@ -61,8 +61,8 @@
   every verified change; keep "Last verified" dates true.
 - Feed quirks/symbol deaths → ops manual §4 **and** the fetcher script header.
 - New failure modes → ops manual §8 (copy-paste fix commands).
-- Long-shelf-life decisions → `docs/adr/` via the `adr` skill — 33 written
-  (0001–0033, latest: `0033-control-plane-stability-and-alerting.md`); see `docs/adr/` for the format.
+- Long-shelf-life decisions → `docs/adr/` via the `adr` skill — 34 written
+  (0001–0034, latest: `0034-rust-pure-db-pi-jobs.md`); see `docs/adr/` for the format.
 - Secrets never enter docs — see AGENTS.md §7 for where they live. Neither do IP
   addresses (AGENTS.md §8): use node names/placeholders; real values are in the
   gitignored `.hosts.env`.

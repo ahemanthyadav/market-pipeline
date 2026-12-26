@@ -28,12 +28,13 @@ Read before cluster mutations: `docs/market-data-pipeline-operations-manual.md`
    but never delete the `timescaledb` StatefulSet/PVC/PV casually.
 6. **No registry by design**: images are `local/*` with `imagePullPolicy: Never`.
    `arm64` images (`marketdata-data`, `marketdata-light`, `marketdata-ml`,
-   `telegram-digest`, `marketview`) are built on TX2 and distributed as tarballs
-   via `ops-tools/` to `/mnt/tx2-ssd/image-tarballs/` with `SHA256SUMS.all`
-   regenerated. The `amd64` OpenBB image (`local/marketdata-openbb`, with
+   `telegram-digest`, `marketview`, plus the Rust pure-DB images `ta-compute-rust`,
+   `stock-metrics-rust`, and `marketdata-rust` under `rust/`, ADR 0034) are built on TX2
+   and distributed as tarballs via `ops-tools/` to `/mnt/tx2-ssd/image-tarballs/` with
+   `SHA256SUMS.all` regenerated. The `amd64` OpenBB image (`local/marketdata-openbb`, with
    `openbb-build` pre-baked) is built on `amd64` (Admin WS or `minipc`), imported
    only into `minipc` containerd, and archived at `minipc:~/image-tarballs/`.
-   Any fetcher code change = tag bump in `cronjob.yaml` + full §6 cycle.
+   Any fetcher code change = tag bump in `cronjob.yaml` + full §6 / §6.1 cycle.
    **Never `crictl rmi --prune` / `ctr images prune`** — it deletes every CronJob
    image and `Never` pull cannot recover (incident 2026-10-18). Remove old tags one
    by one, by name.
@@ -125,8 +126,8 @@ re-deriving: `canary-validate`, `cluster-mutation`, `backfill-resume`,
 - Mark completed work ✅ in `docs/pending-tasks.md` and update the owning doc in
   the same session — the tracker and docs must never disagree.
 - Feed quirks and symbol deaths → manual §4 plus the fetcher script header.
-- Long-shelf-life decisions → ADR in `docs/adr/` (33 ADRs; load-bearing ones:
+- Long-shelf-life decisions → ADR in `docs/adr/` (34 ADRs; load-bearing ones:
   0004 no-registry, 0012 bot, 0013 stock_prices ts, 0022–0024 LLM/embeddings,
   0026 valuation-is-descriptive, 0027 marketview, 0028 scorecard/earnings/regime,
   0029 universes, 0030 Damodaran/Graham-growth, 0031 strategy lab, 0032 DB contract,
-  0033 control-plane stability & alerting).
+  0033 control-plane stability & alerting, 0034 Rust pure-DB Pi jobs).

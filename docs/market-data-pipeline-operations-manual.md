@@ -1,7 +1,7 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-12-25** (46 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; all 21 data jobs live on `local/marketdata-data:v21` after deleting `sdmx-fetcher`/`edgar-fetcher` and adding ECB/BoE/BoJ rates to `rates-fetcher`; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v58` + `marketview:v18` on `pi1`; `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
-> **Last live cluster check: 2026-12-25** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 46 CronJobs in cluster (all 45 active, 0 suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics` all Running, `pipeline_heartbeat` v7 live (`headline_embeddings` unblocked 2026-12-25 via Cloudflare Workers AI `@cf/baai/bge-m3` 1024-dim on `/ai/v1/embeddings`, schema 30 `vector(1024)`), fresh DB dump `marketdata-2026-12-25.dump` (612 MB) and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
+> **Reconciled with `manifests/` 2026-12-26** (46 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; 16 data jobs live on `local/marketdata-data:v21` including weekly `classifier-loop`; 5 heavy pure-DB Pi jobs live in Rust per ADR 0034 — `ta-compute` on `local/ta-compute-rust:v2`, `stock-metrics` on `local/stock-metrics-rust:v1`, and `ml3-volatility`/`stock-screener`/`prediction-tracker` on `local/marketdata-rust:v2`; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v58` + `marketview:v18` on `pi1`; `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
+> **Last live cluster check: 2026-12-26** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 46 CronJobs in cluster (all 46 active, 0 suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics` all Running, `pipeline_heartbeat` v7 live (`headline_embeddings` 99.7% on `@cf/baai/bge-m3` 1024-dim, schema 30 `vector(1024)`; schema 33 `stock_valuations.lbo` live), all 5 Rust pure-DB Pi jobs canary-verified on `pi2` (~42 s combined vs ~15.7 min Python avg; ADR 0034), fresh DB dump `marketdata-2026-12-26.dump` and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
 > active fetcher; data current through Friday 2026-11-06 (markets closed weekend). See §9 for the full runbook entries.
@@ -686,6 +686,48 @@ as rollbacks, on the nodes too). Both images now record every run in `job_runs` 
 regenerated); data v9/v10, telegram v43/v44 and ml v1 stay as rollbacks. The voice images (`stt-service:v3`, `tts-service:v2`) are built ON
 orin1 and exist only in its docker + containerd stores — they are not in this archive (rebuild from
 `manifests/voice/*/` with the pinned `requirements.txt`).
+
+**Live set 2026-12-26 (ADR 0034 Rust images added):** `marketdata-data:v21`, `marketdata-light:v5`, `marketdata-ml:v3`, `telegram-digest:v58`, `marketview:v18`, plus the three ARM64 Rust pure-DB images in `/mnt/tx2-ssd/image-tarballs/` (`SHA256SUMS.all` current):
+- `ta-compute-rust-v2.tar.gz` (28 MB, 96.8 MiB unpacked — `ta-compute`)
+- `stock-metrics-rust-v1.tar.gz` (28 MB, 96.8 MiB unpacked — `stock-metrics`)
+- `marketdata-rust-v2.tar.gz` (29 MB, 99.3 MiB unpacked — `ml3-volatility`, `stock-screener`, `prediction-tracker`)
+
+### 6.1 Rust ARM64 image rebuild cycle (`rust/*`, ADR 0034)
+
+Multi-stage `rust:1-slim` → `debian:bookworm-slim` builds run `cargo test --release && cargo build --release` inside Docker on TX2 (~4 min cold, ~1 min warm) and produce ~28–29 MB gzipped tarballs that import on each Pi in **11–13 s** (fast enough to run synchronously in parallel across `pi1`/`pi2`/`pi3` — no detached `nohup` needed):
+
+```bash
+# 1. Local amd64 smoke compile + unit tests before touching TX2:
+docker build -t local/marketdata-rust:amd64-test rust/marketdata-rust && docker rmi local/marketdata-rust:amd64-test
+
+# 2. Ship source tarball to TX2, build native ARM64 (stream output — NEVER pipe through `tail`
+#    or `runcmd.py` hits its 120 s idle-channel timeout), archive & update SHA256SUMS.all:
+TAG=v3   # bump tag on every change
+tar -czf /tmp/md-rust-src.tar.gz -C rust marketdata-rust
+python3 ops-tools/putfile.py tx2 ahytx2 /tmp/md-rust-src.tar.gz /tmp/md-rust-src.tar.gz && rm -f /tmp/md-rust-src.tar.gz
+python3 ops-tools/runcmd.py tx2 ahytx2 "set -e
+rm -rf /tmp/md-rust-build && mkdir -p /tmp/md-rust-build
+tar -xzf /tmp/md-rust-src.tar.gz -C /tmp/md-rust-build && rm -f /tmp/md-rust-src.tar.gz
+(echo @@PW@@ | sudo -S docker build --progress=plain -t local/marketdata-rust:$TAG /tmp/md-rust-build/marketdata-rust) 2>&1
+rm -rf /tmp/md-rust-build
+echo @@PW@@ | sudo -S sh -c 'docker save local/marketdata-rust:$TAG | gzip > /mnt/tx2-ssd/image-tarballs/marketdata-rust-$TAG.tar.gz'
+cd /mnt/tx2-ssd/image-tarballs && echo @@PW@@ | sudo -S sh -c 'sha256sum *.tar.gz > SHA256SUMS.all'
+grep marketdata-rust-$TAG SHA256SUMS.all"
+
+# 3. Pull to workstation and import into pi1/pi2/pi3 (pass tarball path to `ctr import`, NEVER pipe
+#    through stdin alongside `echo @@PW@@ | sudo -S`; stage in /home/$h, never /tmp):
+python3 ops-tools/getfile.py tx2 ahytx2 /mnt/tx2-ssd/image-tarballs/marketdata-rust-$TAG.tar.gz /tmp/marketdata-rust-$TAG.tar.gz
+for h in pi1 pi2 pi3; do
+  (
+    python3 ops-tools/putfile.py $h $h /tmp/marketdata-rust-$TAG.tar.gz /home/$h/marketdata-rust-$TAG.tar.gz && \
+    python3 ops-tools/runcmd.py $h $h "echo @@PW@@ | sudo -S /usr/local/bin/k3s ctr -n k8s.io images import /home/$h/marketdata-rust-$TAG.tar.gz && rm -f /home/$h/marketdata-rust-$TAG.tar.gz"
+  ) &
+done; wait; rm -f /tmp/marketdata-rust-$TAG.tar.gz
+
+# 4. Bump tag in CronJob YAML(s), apply, run --from=cronjob canary, verify DB + job_runs,
+#    then remove superseded tag BY NAME (never --prune):
+#    k3s ctr -n k8s.io images rm docker.io/local/marketdata-rust:<old-tag>
+```
 
 **Never stage a tarball in `/tmp` on a Pi (found 2026-11-19).** `/tmp` there is a 453 MB RAM-backed tmpfs: an
 uncompressed `marketdata-data-v9.tar` (≈475 MB) copied to `/tmp` on 2026-11-17 filled it on pi1, pi2 AND pi3, was
