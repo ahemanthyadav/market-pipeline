@@ -43,3 +43,4 @@ a hosted embedding API directly, or the gateway.
   recent headlines; re-embedding a day is ~2 min).
 - Schema 13 (`13-news-embeddings.sql`): `headline_embeddings` (headline_id PK, ts, model, vector(2048),
    story_id). Plain table, telegram_app gets SELECT via default privileges.
+- **Amended 2026-12-25 (Schema 30 `30-embeddings-1024.sql`):** NVIDIA's free embedding endpoints were retired/degraded (404/400 `DEGRADED`) and Google Gemini embed returned 402. `llm-gateway`'s `embed` capability now routes to **Cloudflare Workers AI `@cf/baai/bge-m3` (`dim=1024`, 3,000 RPM free tier, zero workstation/Ollama dependency)** via Cloudflare's OpenAI-compatible `/ai/v1/embeddings` endpoint. `30-embeddings-1024.sql` migrated `headline_embeddings.embedding` idempotently from `vector(2048)` to `vector(1024)` (now under pgvector's 2,000-dim HNSW limit) and `news-embed` `PAUSE` dropped from 35 s to 7 s (under the `marketdata` project key's 10 req/min cap).

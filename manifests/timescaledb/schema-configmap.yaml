@@ -1300,3 +1300,20 @@ data:
     GRANT SELECT ON provider_health TO grafana_ro;
     GRANT SELECT ON provider_health TO telegram_app;
     GRANT INSERT ON provider_health TO pipeline_rw;
+  30-embeddings-1024.sql: |
+    -- ADR 0024 amendment (2026-12-25): migrate headline_embeddings from vector(2048)
+    -- (retired/degraded NVIDIA nemotron-3.5-embed-1b) to vector(1024) for Cloudflare
+    -- Workers AI @cf/baai/bge-m3 via llm-gateway /ai/v1/embeddings.
+    -- Idempotent: checks current column type before truncating/altering so re-runs are no-ops.
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'public.headline_embeddings'::regclass
+          AND attname = 'embedding'
+          AND format_type(atttypid, atttypmod) <> 'vector(1024)'
+      ) THEN
+        TRUNCATE TABLE public.headline_embeddings;
+        ALTER TABLE public.headline_embeddings ALTER COLUMN embedding TYPE vector(1024);
+      END IF;
+    END $$;

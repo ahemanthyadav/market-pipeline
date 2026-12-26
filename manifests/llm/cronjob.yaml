@@ -143,6 +143,10 @@ spec:
                 # 0.20+ unvalidated. 0.82 = cosine distance 0.18. Re-tune only with a fresh pair review.
                 - name: STORY_SIM
                   value: "0.82"
+                # Cloudflare Workers AI @cf/baai/bge-m3 allows 3000 RPM; 7s pause stays under
+                # the marketdata project key's 10 req/min gateway limit (was 35s for NVIDIA 2 RPM).
+                - name: PAUSE
+                  value: "7"
               resources:
                 requests: {memory: 64Mi, cpu: 50m}
                 limits: {memory: 256Mi, cpu: 250m}
