@@ -337,7 +337,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | factors-fetcher | 0 11 * * 1 | local/marketdata-light:v5 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
 | membership-history | 30 11 2 * * | local/marketdata-data:v21 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
 | stock-valuation | 10 2 * * * | local/marketdata-data:v21 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
-| prediction-tracker | 40 2 * * * | local/marketdata-data:v21 | prediction_snapshots + prediction_outcomes (schema 18: write-once daily claims, resolved at 30/91/182d vs adjusted returns, benchmark-relative) |
+| prediction-tracker | 40 2 * * * | local/marketdata-rust:v2 | prediction_snapshots + prediction_outcomes (Rust rewrite: 10.2–12.8 s snap / 5.7 MB RSS on pi2 vs 16.0 s / 41.2 MB Python; 32Mi/64Mi; bulk UNNEST outcome resolution) |
 | ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v5 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
 | earnings-calendar | 0 12 * * 0 | local/marketdata-data:v21 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
 | accuracy-check | 30 12 * * 0 | local/marketdata-data:v21 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
@@ -356,7 +356,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | stock-prices | 30 23 * * * | local/marketdata-data:v21 | stock_prices (998 symbols, 5d window) |
 | stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v21 | stock_fundamentals (EDGAR US + yfinance NSE, resumable) |
 | stock-metrics | 0 2 * * * | local/stock-metrics-rust:v1 | stock_metrics_daily (Rust rewrite: 8.1–8.7 s / 19.1 MB RSS on pi2 vs 232.5 s / 89.1 MB Python; 64Mi/128Mi) |
-| stock-screener | 15 2 * * * | local/marketdata-data:v21 | stock_scores + screening_runs (v8: house conn pattern, both universes — see §9) |
+| stock-screener | 15 2 * * * | local/marketdata-rust:v2 | stock_scores + screening_runs (Rust rewrite: 11.7 s / 22.6 MB RSS on pi2 vs 60.9 s / 113.3 MB Python; live-price value repricing enabled; fixed SP600 stale-date metric overwrite; 64Mi/128Mi) |
 | stock-report | 30 2 * * * | local/marketdata-data:v21 | stock_reports (top-25/universe + __digest__; v8: today's shortlist only) |
 | nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v21 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed — verified running 2026-11-15** |
 | bls-fetcher | 30 0 * * * | local/marketdata-openbb:v3 (minipc, amd64) | interest_rates (BLS CPI by category via OpenBB bls provider, no key required) |
@@ -376,7 +376,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | llm-narrative | 40 7 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/marketdata-light:v5 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
 | news-embed | 0 1 * * * | local/marketdata-light:v5 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
 | ml1-anomalies | 0 14 * * * | local/marketdata-data:v21 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
-| ml3-volatility | 0 3 * * * | local/marketdata-data:v21 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
+| ml3-volatility | 0 3 * * * | local/marketdata-rust:v2 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH (Rust rewrite: 7.6 s / 33.9 MB RSS on pi2 vs 507.4 s Python = 66.7× faster; 64Mi/128Mi) |
 | classifier-loop | 0 13 * * 0 | local/marketdata-data:v21 | calibration_metrics + stock_reports `__calibration__` (EV-18 measured confidence + weekly factor/archetype calibration via ConfigMap) |
 
 ### Always-on / one-shot resources

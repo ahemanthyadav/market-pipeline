@@ -26,11 +26,19 @@ spec:
         spec:
           restartPolicy: OnFailure
           automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
           containers:
             - name: volatility
-              image: local/marketdata-data:v21
+              image: local/marketdata-rust:v2
               imagePullPolicy: Never
-              command: ["python", "ml3.py", "run"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              command: ["ml3-volatility", "run"]
               env:
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
@@ -44,5 +52,5 @@ spec:
                 - name: PGDATABASE
                   value: postgres
               resources:
-                requests: {memory: 512Mi, cpu: 250m}
-                limits: {memory: 1Gi, cpu: "1"}
+                requests: {memory: 64Mi, cpu: 250m}
+                limits: {memory: 128Mi, cpu: "2"}

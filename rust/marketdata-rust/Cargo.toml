@@ -1,0 +1,28 @@
+[package]
+name = "marketdata-rust"
+version = "0.1.0"
+edition = "2021"
+description = "Rust rewrites of heavy pure-DB Pi CronJobs (ml3-volatility, stock-screener, prediction-tracker)"
+
+[dependencies]
+chrono = "0.4"
+postgres = { version = "0.19", features = ["with-chrono-0_4"] }
+serde_json = "1"
+
+[[bin]]
+name = "ml3-volatility"
+path = "src/bin/ml3-volatility.rs"
+
+[[bin]]
+name = "stock-screener"
+path = "src/bin/stock-screener.rs"
+
+[[bin]]
+name = "prediction-tracker"
+path = "src/bin/prediction-tracker.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

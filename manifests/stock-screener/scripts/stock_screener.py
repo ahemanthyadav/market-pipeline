@@ -319,12 +319,12 @@ def latest_metrics(cur, symbols):
     cur.execute(
         """SELECT symbol, metric, value FROM stock_metrics_daily
            WHERE symbol = ANY(%s) AND ts = ANY(%s)
-           ORDER BY symbol, metric, ts DESC""",
+           ORDER BY symbol, metric, ts ASC""",
         (list(stamps), list(set(stamps.values()))))
     out = {}
     for sym, metric, val in cur.fetchall():
         if stamps.get(sym):
-            out.setdefault(sym, {})[metric] = val  # last row wins = newest ts
+            out.setdefault(sym, {})[metric] = val  # last row wins = newest ts (ASC order)
     return out, stamps
 
 
