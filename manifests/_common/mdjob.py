@@ -176,11 +176,23 @@ def run_main(job_name, main):
     return rc
 
 
+def _peak_rss_mb():
+    """Read Linux process peak resident set size (VmHWM) in MB, or None if unavailable."""
+    try:
+        with open("/proc/self/status") as fh:
+            for line in fh:
+                if line.startswith("VmHWM:"):
+                    return round(int(line.split()[1]) / 1024.0, 2)
+    except OSError:
+        return None
+    return None
+
+
 def _finish(job_name, started, rows, status, error):
     _log(job_name, started,
-         "UPDATE job_runs SET ended_at=now(), rows_written=%s, status=%s, error=%s "
-         "WHERE job_name=%s AND started_at=%s",
-         (rows, status, error, job_name, started))
+         "UPDATE job_runs SET ended_at=now(), rows_written=%s, status=%s, error=%s, "
+         "peak_rss_mb=%s, node_name=%s WHERE job_name=%s AND started_at=%s",
+         (rows, status, error, _peak_rss_mb(), os.environ.get("NODE_NAME"), job_name, started))
     # Populate provider_health with real per-run latency_ms when running against a live DB.
     if os.environ.get("PGPASSWORD"):
         latency_ms = max(0, int((datetime.now(timezone.utc) - started).total_seconds() * 1000))

@@ -1353,3 +1353,9 @@ data:
     -- 2026-12-26: add missing lbo column to stock_valuations (referenced by
     -- valuation.py INSERT and telegram stocks.py SELECT; idempotent).
     ALTER TABLE stock_valuations ADD COLUMN IF NOT EXISTS lbo DOUBLE PRECISION;
+  34-job-runs-perf.sql: |
+    -- 2026-12-26 (ADR 0034 observability): record per-run peak RSS (VmHWM in MB)
+    -- and Kubernetes node_name on job_runs so short-lived CronJob pods (4-12 s)
+    -- have continuous memory and node performance telemetry in Grafana.
+    ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS peak_rss_mb DOUBLE PRECISION;
+    ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS node_name TEXT;

@@ -4,16 +4,21 @@ Native ARM64 Rust implementations of the five heavy pure-DB daily Raspberry Pi C
 (see [ADR 0034](../docs/adr/0034-rust-pure-db-pi-jobs.md) for architecture, benchmarks,
 and parity proofs).
 
-## Crates & Images
+## Unified Crate & Image
 
-| Directory | Image (ARM64, TX2-built) | Tarball / Unpacked | Binaries / CronJobs | K8s Req / Lim |
-|---|---|---|---|---|
-| `rust/ta-compute/` | `local/ta-compute-rust:v2` | 28 MB / 96.8 MiB | `ta-compute` (`ta-compute`) | `32Mi` / `64Mi` |
-| `rust/stock-metrics/` | `local/stock-metrics-rust:v1` | 28 MB / 96.8 MiB | `stock-metrics` (`stock-metrics`) | `64Mi` / `128Mi` |
-| `rust/marketdata-rust/` | `local/marketdata-rust:v2` | 29 MB / 99.3 MiB | `ml3-volatility` (`ml3-volatility`)<br/>`stock-screener` (`stock-screener`)<br/>`prediction-tracker` (`prediction-tracker`) | `64Mi` / `128Mi`<br/>`64Mi` / `128Mi`<br/>`32Mi` / `64Mi` |
+All five pure-DB Rust binaries ship in **one** Cargo package (`rust/marketdata-rust/`) and **one** ARM64 container image (**`local/marketdata-rust:v3`**, 30 MB gzipped / 101.8 MiB unpacked, ~12–14 s Pi import):
 
-> **Adding another Rust pure-DB job?** Add it as a new `[[bin]]` in `rust/marketdata-rust/`
-> so it shares the single `Cargo.toml`, `src/lib.rs`, build cache, and 29 MB runtime image.
+| Binary / CronJob | Schedule (PT) | K8s Req / Lim | Live `pi2` Wall / Peak RSS |
+|---|---|---|---|
+| `ta-compute` | `30 0 * * *` | `32Mi` / `64Mi` | 3.6–5.8 s / 7.4 MB |
+| `stock-metrics` | `0 2 * * *` | `64Mi` / `128Mi` | 8.1–12.1 s / 19.2 MB |
+| `stock-screener` | `15 2 * * *` | `64Mi` / `128Mi` | 11.7–21.9 s / 22.6 MB |
+| `prediction-tracker` | `40 2 * * *` | `32Mi` / `64Mi` | 10.2–12.9 s / 5.7 MB |
+| `ml3-volatility` | `0 3 * * *` | `64Mi` / `128Mi` | 7.0–7.8 s / 34.0 MB |
+
+> **Adding another Rust pure-DB job?** Add a `[[bin]]` entry in `rust/marketdata-rust/Cargo.toml`
+> and `COPY` it in `rust/marketdata-rust/Dockerfile` so it shares `src/lib.rs` (including
+> automatic `job_runs.peak_rss_mb` + `node_name` telemetry) and the single 30 MB image.
 
 ## Quick Verification & Parity
 

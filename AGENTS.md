@@ -28,8 +28,8 @@ Read before cluster mutations: `docs/market-data-pipeline-operations-manual.md`
    but never delete the `timescaledb` StatefulSet/PVC/PV casually.
 6. **No registry by design**: images are `local/*` with `imagePullPolicy: Never`.
    `arm64` images (`marketdata-data`, `marketdata-light`, `marketdata-ml`,
-   `telegram-digest`, `marketview`, plus the Rust pure-DB images `ta-compute-rust`,
-   `stock-metrics-rust`, and `marketdata-rust` under `rust/`, ADR 0034) are built on TX2
+   `telegram-digest`, `marketview`, plus the unified Rust pure-DB image
+   `marketdata-rust` under `rust/marketdata-rust/`, ADR 0034) are built on TX2
    and distributed as tarballs via `ops-tools/` to `/mnt/tx2-ssd/image-tarballs/` with
    `SHA256SUMS.all` regenerated. The `amd64` OpenBB image (`local/marketdata-openbb`, with
    `openbb-build` pre-baked) is built on `amd64` (Admin WS or `minipc`), imported

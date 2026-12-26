@@ -636,7 +636,7 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | factors-fetcher | 0 11 * * 1 | local/marketdata-light:v5 | factor_returns (US Ken French 5F+MOM, IN IIM-A four-factor — G-20; first mdjob/job_runs adopter) |
 | membership-history | 30 11 2 * * | local/marketdata-data:v21 | index_membership (EV-1, ADR 0025: point-in-time S&P 500 intervals from Wikipedia; full idempotent rebuild) |
 | stock-valuation | 10 2 * * * | local/marketdata-data:v21 | stock_valuations + sector_metrics (ADR 0026: 10-method intrinsic panel per symbol + daily sector aggregates; descriptive only) |
-| prediction-tracker | 40 2 * * * | local/marketdata-rust:v2 | prediction_snapshots + prediction_outcomes (Rust rewrite: 10.2–12.8 s / 5.7 MB RSS on pi2 vs 16.0 s snap / 40.5 s avg / 41.2 MB Python; bulk UNNEST resolution) |
+| prediction-tracker | 40 2 * * * | local/marketdata-rust:v3 | prediction_snapshots + prediction_outcomes (Rust rewrite: 10.2–12.8 s / 5.7 MB RSS on pi2 vs 16.0 s snap / 40.5 s avg / 41.2 MB Python; bulk UNNEST resolution + peak_rss_mb/node_name telemetry) |
 | ml7b-per-symbol | 45 2 * * 6 | local/marketdata-light:v5 | ML-7b per-symbol narration for shortlist (~40 names), content-hash cached; writes llm_narratives kind=per_symbol |
 | earnings-calendar | 0 12 * * 0 | local/marketdata-data:v21 | earnings_calendar (schema 19: weekly yfinance refresh of upcoming earnings dates, all active constituents) |
 | accuracy-check | 30 12 * * 0 | local/marketdata-data:v21 | stock_reports `__accuracy__` (DQ-5: valuation internals recomputed in SQL, sector medians, membership drift, Stooq second-source price sample) |
@@ -647,7 +647,7 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | rates-fetcher | 20 23 * * * | local/marketdata-data:v21 | interest_rates DFF/T10Y2Y/BAMLH0A0HYM2 + ECBDFR/ECBMRRFR/IUDSOIA/IRSTCI01JPM156N + bond_yields DGS2/10/30 |
 | news-fetcher | 45 23 * * * | local/marketdata-light:v5 | raw_headlines (RSS staging) |
 | sentiment-scorer | 15 0 * * * | local/marketdata-ml:v3 (TX2 only) | news_sentiment |
-| ta-compute | 30 0 * * * | local/ta-compute-rust:v2 | technical_indicators (Rust rewrite: 4 s / 7.2 MB RSS on pi2 vs 14.4 s / 97.9 MB Python) |
+| ta-compute | 30 0 * * * | local/marketdata-rust:v3 | technical_indicators (Rust rewrite: 4–6 s / 7.4 MB RSS on pi2 vs 14.4 s / 97.9 MB Python) |
 | headline-ner | 45 0 * * * | local/marketdata-light:v5 (TX2 only) | headline_entities + headline_events (ADR 0010) |
 | rbi-fetcher | 0 7 * * * | local/marketdata-light:v5 | interest_rates (IN_* policy rates) + bond_yields (IN_GS_*) |
 | telegram-digest | 0 8 * * * (Asia/Kolkata) | local/telegram-digest:v58 (pinned pi1) | Telegram digest (read-only) |
@@ -655,7 +655,7 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | llm-narrative | 40 7 * * * (Asia/Kolkata) | local/marketdata-light:v5 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
 | news-embed | 0 1 * * * | local/marketdata-light:v5 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
 | ml1-anomalies | 0 14 * * * | local/marketdata-data:v21 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
-| ml3-volatility | 0 3 * * * | local/marketdata-rust:v2 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH (Rust rewrite: 7.6 s / 33.9 MB RSS on pi2 vs 507.4 s Python = 66.7× faster; 64Mi/128Mi) |
+| ml3-volatility | 0 3 * * * | local/marketdata-rust:v3 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH (Rust rewrite: 7.0–7.6 s / 34.0 MB RSS on pi2 vs 507.4 s Python = 66×–72× faster; 64Mi/128Mi) |
 | classifier-loop | 0 13 * * 0 | local/marketdata-data:v21 | calibration_metrics + stock_reports `__calibration__` (EV-18 measured confidence + factor/archetype calibration via ConfigMap) |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | pi3 SSD dumps |
 | pipeline-health | 0 1,7,13,19 * * * | local/marketdata-light:v5 | pipeline_heartbeat (v7: 19 feeds incl. rbi, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12h every 6h) |
@@ -663,8 +663,8 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | universe-refresh | 0 9 * * 0 | local/marketdata-data:v21 | universe_constituents + ticker_names (998) |
 | stock-prices | 30 23 * * * | local/marketdata-data:v21 | stock_prices (5d window) |
 | stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v21 | stock_fundamentals (EDGAR US + yfinance NSE) |
-| stock-metrics | 0 2 * * * | local/stock-metrics-rust:v1 | stock_metrics_daily (Rust rewrite: 8.1–8.7 s / 19.1 MB RSS on pi2 vs 232.5 s / 89.1 MB Python) |
-| stock-screener | 15 2 * * * | local/marketdata-rust:v2 | stock_scores + screening_runs (Rust rewrite: 11.7 s / 22.6 MB RSS on pi2 vs 60.9 s / 113.3 MB Python, with live-price value repricing; 64Mi/128Mi) |
+| stock-metrics | 0 2 * * * | local/marketdata-rust:v3 | stock_metrics_daily (Rust rewrite: 8.1–12.1 s / 19.2 MB RSS on pi2 vs 232.5 s / 89.1 MB Python) |
+| stock-screener | 15 2 * * * | local/marketdata-rust:v3 | stock_scores + screening_runs (Rust rewrite: 11.7–21.9 s / 22.6 MB RSS on pi2 vs 60.9 s / 113.3 MB Python, with live-price value repricing; 64Mi/128Mi) |
 | stock-report | 30 2 * * * | local/marketdata-data:v21 | stock_reports (top-25/universe + digest) |
 | nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v21 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed (verified 2026-11-15)** |
 | bls-fetcher | 30 0 * * * | local/marketdata-openbb:v3 (minipc, amd64) | interest_rates (BLS CPI by category via OpenBB bls provider, no key required) |

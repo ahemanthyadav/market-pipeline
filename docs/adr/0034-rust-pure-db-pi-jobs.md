@@ -28,12 +28,15 @@ caused three recurring pain points:
    preserving exact floating-point parity, DELETE+INSERT idempotency (ADR 0005),
    rule-9 bounded hypertable scans, `job_runs` telemetry, and non-root minimal containers
    (`debian:bookworm-slim`, uid 1000, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`):
-   - `rust/ta-compute/` → `local/ta-compute-rust:v2` (`ta-compute`)
-   - `rust/stock-metrics/` → `local/stock-metrics-rust:v1` (`stock-metrics`)
-   - `rust/marketdata-rust/` → `local/marketdata-rust:v2` (shared multi-binary image
-     carrying `ml3-volatility`, `stock-screener`, and `prediction-tracker` in one
-     29 MB gzipped / 99.3 MiB unpacked container so shared crates `postgres`/`tokio`/`chrono`
-     compile once and Pis import one tarball in ~11 s).
+   - **Single unified crate & image (`rust/marketdata-rust/` → `local/marketdata-rust:v3`):**
+     all 5 binaries (`ta-compute`, `stock-metrics`, `ml3-volatility`, `stock-screener`,
+     `prediction-tracker`) share one `src/lib.rs` and ship in a single **30 MB gzipped /
+     101.8 MiB unpacked** ARM64 container (importing on each Pi in ~12–14 s).
+   - **Continuous performance observability (Schema 34 + Grafana):** `job_runs` persists
+     `peak_rss_mb` (Linux `VmHWM` in MB) and `node_name` (Kubernetes Downward API) from
+     both `rust/marketdata-rust/src/lib.rs` and `manifests/_common/mdjob.py`, surfaced in
+     the Grafana **Pipeline Performance** dashboard (`uid: pipeline-performance`) with a
+     **`job-runtime-regression`** alert (`>3×` 14-day median and `>60 s`).
 2. **Keep I/O-bound fetchers, rapid-iteration research/valuation engines, and Python
    reference implementations in Python (`marketdata-data` / `marketdata-light`):**
    - External HTTP/yfinance/EDGAR/NSE/RSS scrapers (`stock-prices`, `stock-fundamentals`,

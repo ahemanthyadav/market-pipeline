@@ -164,7 +164,7 @@ spec:
             runAsGroup: 1000
           containers:
             - name: metrics
-              image: local/stock-metrics-rust:v1
+              image: local/marketdata-rust:v3
               imagePullPolicy: Never
               securityContext:
                 allowPrivilegeEscalation: false
@@ -172,6 +172,10 @@ spec:
                   drop: ["ALL"]
               command: ["stock-metrics"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER
@@ -214,7 +218,7 @@ spec:
             runAsGroup: 1000
           containers:
             - name: screener
-              image: local/marketdata-rust:v2
+              image: local/marketdata-rust:v3
               imagePullPolicy: Never
               securityContext:
                 allowPrivilegeEscalation: false
@@ -222,6 +226,10 @@ spec:
                   drop: ["ALL"]
               command: ["stock-screener"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 # DQ-2 (2026-10-18): EDGAR financial_facts first (duration-aware, point-in-time,
                 # stale series fall back to yfinance). Rollback = "yfinance". Before/after
                 # dry-run diff: SP500 top-50 46/50, NIFTY500 50/50 (pending-tasks DQ-2).
@@ -462,7 +470,7 @@ spec:
             runAsGroup: 1000
           containers:
             - name: predictions
-              image: local/marketdata-rust:v2
+              image: local/marketdata-rust:v3
               imagePullPolicy: Never
               securityContext:
                 allowPrivilegeEscalation: false
@@ -470,6 +478,10 @@ spec:
                   drop: ["ALL"]
               command: ["prediction-tracker"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER

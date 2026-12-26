@@ -479,3 +479,58 @@ data:
               description: "Latest ok pg-backup row in job_runs is older than 36 hours. Check CronJob pg-backup on pi3 and /var/lib/market-data/backups/."
             labels:
               severity: warning
+          # Job runtime regression (2026-12-26, ADR 0034 observability): fires when
+          # any CronJob's latest ok run in the last 24h took >60s AND >3x its 14d median.
+          - uid: job-runtime-regression
+            title: Job runtime regression (>3x 14d median)
+            condition: B
+            for: 0m
+            noDataState: OK
+            execErrState: Alerting
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: timescaledb
+                model:
+                  datasource:
+                    type: postgres
+                    uid: timescaledb
+                  editorMode: code
+                  format: table
+                  rawQuery: true
+                  rawSql: "WITH base AS (SELECT job_name, percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM (ended_at - started_at))) AS p50_s FROM job_runs WHERE status = 'ok' AND ended_at IS NOT NULL AND started_at >= now() - interval '15 days' AND started_at < now() - interval '24 hours' GROUP BY job_name HAVING count(*) >= 3), recent AS (SELECT DISTINCT ON (job_name) job_name, extract(epoch FROM (ended_at - started_at)) AS last_s FROM job_runs WHERE status = 'ok' AND ended_at IS NOT NULL AND started_at >= now() - interval '24 hours' ORDER BY job_name, started_at DESC) SELECT count(*) AS value FROM recent r JOIN base b USING (job_name) WHERE r.last_s > 60 AND r.last_s > 3.0 * greatest(b.p50_s, 5.0)"
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - B
+                      reducer:
+                        params: []
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  intervalMs: 1000
+                  maxDataPoints: 43200
+                  refId: B
+                  type: threshold
+            annotations:
+              summary: "Slow jobs (>3x 14d p50 & >60s): {{ $values.B }}"
+              description: "One or more CronJobs ran >3x slower than their 14-day median (and >60s). Open the Pipeline Performance dashboard in Grafana or inspect job_runs."
+            labels:
+              severity: warning

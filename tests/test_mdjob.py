@@ -238,6 +238,18 @@ class RunMain(unittest.TestCase):
         self.assertEqual(self.calls[-1][2][0], 17)
         self.assertEqual(self.status(), ("ok", None))
 
+    def test_records_peak_rss_mb_and_node_name(self):
+        import os
+        os.environ["NODE_NAME"] = "pi2"
+        try:
+            mdjob.run_main("fx-fetcher", lambda: 0)
+        finally:
+            del os.environ["NODE_NAME"]
+        params = self.calls[-1][2]
+        self.assertIsInstance(params[3], float)
+        self.assertGreater(params[3], 0.0)
+        self.assertEqual(params[4], "pi2")
+
 
 class ProviderHealth(unittest.TestCase):
     """record_provider_health: inserts into provider_health, fire-and-forget."""

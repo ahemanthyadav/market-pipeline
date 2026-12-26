@@ -2,12 +2,20 @@
 name = "marketdata-rust"
 version = "0.1.0"
 edition = "2021"
-description = "Rust rewrites of heavy pure-DB Pi CronJobs (ml3-volatility, stock-screener, prediction-tracker)"
+description = "Unified Rust crate for all 5 heavy pure-DB Pi CronJobs (ADR 0034)"
 
 [dependencies]
 chrono = "0.4"
 postgres = { version = "0.19", features = ["with-chrono-0_4"] }
 serde_json = "1"
+
+[[bin]]
+name = "ta-compute"
+path = "src/bin/ta-compute.rs"
+
+[[bin]]
+name = "stock-metrics"
+path = "src/bin/stock-metrics.rs"
 
 [[bin]]
 name = "ml3-volatility"

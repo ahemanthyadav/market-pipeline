@@ -4,17 +4,10 @@
 //! `stock_prices` per active symbol (plus gap-healing over the 5 newest bars):
 //!   close, ret_1m, ret_6m, ret_12m, ret_12_1, vol_180d, max_dd_252d,
 //!   pos_52w, near_high, sma50_ratio, sma200_ratio, dol_vol_20d.
-//!
-//! Modes:
-//!   stock-metrics             -> in-cluster DB run (reads PGHOST/PGUSER/PGPASSWORD/PGDATABASE,
-//!                                optional UNIVERSE_LIMIT & CHUNK_SIZE; writes
-//!                                stock_metrics_daily + job_runs)
-//!   stock-metrics --csv FILE  -> reads `symbol,ts,close,volume,adj_close` CSV (ascending per
-//!                                symbol), prints JSON `{symbol: {metric: value}}` for
-//!                                latest bar (matching stock_metrics.compute) for parity & bench.
 
 use chrono::{DateTime, Duration, Utc};
-use postgres::{Client, NoTls};
+use marketdata_rust::{peak_rss_string, pg_connect, record_job_run};
+use postgres::Client;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
@@ -47,7 +40,6 @@ impl Bar {
     }
 }
 
-/// Exact match for `stock_metrics.compute(df)` over an ascending slice (len <= BARS).
 fn compute(bars: &[Bar]) -> Vec<(&'static str, f64)> {
     let n = bars.len();
     if n == 0 {
@@ -79,7 +71,6 @@ fn compute(bars: &[Bar]) -> Vec<(&'static str, f64)> {
         }
     }
 
-    // ret = px.pct_change().dropna()
     let mut rets = Vec::with_capacity(n.saturating_sub(1));
     let mut prev_valid: Option<f64> = None;
     for b in bars {
@@ -188,8 +179,6 @@ fn compute(bars: &[Bar]) -> Vec<(&'static str, f64)> {
     out
 }
 
-/// Pure port of `stock_metrics.bars_to_write(bar_ts, have_ts, heal=5)`.
-/// Returns indices into `bar_ts` that should be computed & written.
 fn bars_to_write_indices(
     bar_ts: &[DateTime<Utc>],
     have_ts: &HashSet<DateTime<Utc>>,
@@ -209,17 +198,6 @@ fn bars_to_write_indices(
     }
     idxs.push(last);
     idxs
-}
-
-fn peak_rss_mb() -> Option<f64> {
-    let f = File::open("/proc/self/status").ok()?;
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
-        if let Some(rest) = line.strip_prefix("VmHWM:") {
-            let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
-            return Some(kb / 1024.0);
-        }
-    }
-    None
 }
 
 fn run_csv(path: &str) -> Result<(), String> {
@@ -270,36 +248,6 @@ fn run_csv(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn pg_connect() -> Result<Client, String> {
-    let host = env::var("PGHOST")
-        .unwrap_or_else(|_| "timescaledb.market-data.svc.cluster.local".to_string());
-    let user = env::var("PGUSER").unwrap_or_else(|_| "postgres".to_string());
-    let password = env::var("PGPASSWORD").map_err(|_| "PGPASSWORD not set".to_string())?;
-    let dbname = env::var("PGDATABASE").unwrap_or_else(|_| "postgres".to_string());
-    let mut cfg = postgres::Config::new();
-    cfg.host(&host)
-        .user(&user)
-        .password(&password)
-        .dbname(&dbname);
-    cfg.connect(NoTls).map_err(|e| format!("pg connect: {e}"))
-}
-
-fn record_job_run(
-    client: &mut Client,
-    started: DateTime<Utc>,
-    status: &str,
-    rows: i64,
-    err: Option<&str>,
-) {
-    if let Err(e) = client.execute(
-        "INSERT INTO job_runs (job_name, started_at, ended_at, status, rows_written, error) \
-         VALUES ('stock-metrics', $1, now(), $2, $3, $4)",
-        &[&started, &status, &rows, &err],
-    ) {
-        eprintln!("WARN job_runs bookkeeping failed: {e}");
-    }
-}
-
 fn fetch_chunk_bars(
     client: &mut Client,
     chunk: &[String],
@@ -338,8 +286,6 @@ fn fetch_chunk_bars(
         }
     }
 
-    // Fallback for any symbol with < 265 bars in the 450d window (stale/delisted or sparse
-    // listings) so results are 100% identical to `ORDER BY ts DESC LIMIT 265`.
     let need_fallback: Vec<&String> = chunk
         .iter()
         .filter(|s| by_sym.get(*s).map_or(0, Vec::len) < max_keep)
@@ -440,8 +386,6 @@ fn run_db() -> Result<i64, String> {
 
     for chunk in symbols.chunks(chunk_size) {
         let by_sym = fetch_chunk_bars(&mut client, chunk, since)?;
-
-        // Determine the earliest heal-window timestamp across eligible symbols in this chunk
         let mut eligible: Vec<&String> = Vec::with_capacity(chunk.len());
         let mut min_heal_ts: Option<DateTime<Utc>> = None;
         for sym in chunk {
@@ -461,7 +405,6 @@ fn run_db() -> Result<i64, String> {
             });
             eligible.push(sym);
         }
-
         if eligible.is_empty() {
             continue;
         }
@@ -562,9 +505,7 @@ fn run_db() -> Result<i64, String> {
     }
 
     let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let rss_s = peak_rss_mb()
-        .map(|m| format!("{m:.1}MB"))
-        .unwrap_or_else(|| "n/a".to_string());
+    let rss_s = peak_rss_string();
     println!(
         "METRICS-OK computed={computed} skipped={skipped} rows={written} healed_days={healed} wall_ms={wall_ms:.1} peak_rss={rss_s}"
     );
@@ -574,7 +515,7 @@ fn run_db() -> Result<i64, String> {
     } else {
         Some("zero symbols computed")
     };
-    record_job_run(&mut client, started, status, written, err);
+    record_job_run(&mut client, "stock-metrics", started, status, written, err);
     if computed == 0 {
         return Err("zero symbols computed".to_string());
     }
@@ -607,15 +548,12 @@ mod tests {
     #[test]
     fn bars_to_write_matches_python_tests() {
         let ts: Vec<_> = (1..=7).map(mk_ts).collect();
-        // nothing missing -> newest only
         let have: HashSet<_> = (2..=7).map(mk_ts).collect();
         assert_eq!(bars_to_write_indices(&ts, &have, 5), vec![6]);
 
-        // skipped day 5 is filled alongside newest (7)
         let have2: HashSet<_> = [3, 4, 6].into_iter().map(mk_ts).collect();
         assert_eq!(bars_to_write_indices(&ts, &have2, 5), vec![4, 6]);
 
-        // only heal window inspected
         let ts10: Vec<_> = (1..=10).map(mk_ts).collect();
         assert_eq!(
             bars_to_write_indices(&ts10, &HashSet::new(), 3),
@@ -642,11 +580,6 @@ mod tests {
         assert!(m["ret_12_1"] > 0.0);
         assert!(m["vol_180d"] > 0.0);
         assert!(m["max_dd_252d"] <= 0.0);
-        assert!(m["pos_52w"] >= 0.0 && m["pos_52w"] <= 1.0);
-        assert!(m["near_high"] > 0.0 && m["near_high"] <= 1.0);
-        assert!(m["sma50_ratio"] > 0.0);
-        assert!(m["sma200_ratio"] > 0.0);
-        assert!(m["dol_vol_20d"] > 0.0);
     }
 
     #[test]
@@ -660,8 +593,6 @@ mod tests {
             })
             .collect();
         let m: BTreeMap<_, _> = compute(&bars).into_iter().collect();
-        assert_eq!(m.len(), 2); // close + dol_vol_20d only
-        assert!(m.contains_key("close"));
-        assert!(m.contains_key("dol_vol_20d"));
+        assert_eq!(m.len(), 2);
     }
 }

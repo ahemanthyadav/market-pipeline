@@ -4,15 +4,9 @@
 //! `ewm(adjust=False)` and `rolling(n).std(ddof=1)` to floating-point parity):
 //!   RSI14 (Wilder), MACD (12/26), MACD_SIGNAL (9), MACD_HIST,
 //!   SMA20, SMA50, BB_UPPER, BB_MIDDLE, BB_LOWER.
-//!
-//! Modes:
-//!   ta-compute             -> in-cluster DB run (reads PGHOST/PGUSER/PGPASSWORD/PGDATABASE,
-//!                             writes technical_indicators + job_runs)
-//!   ta-compute --csv FILE  -> reads `ticker,ts,close` CSV, prints JSON
-//!                             `{ticker: {indicator: value}}` for parity & benchmarking.
 
 use chrono::{DateTime, Utc};
-use postgres::{Client, NoTls};
+use marketdata_rust::{peak_rss_string, pg_connect, record_job_run};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::env;
@@ -23,7 +17,6 @@ use std::time::Instant;
 
 const MIN_BARS: usize = 50;
 
-/// Exact match for pandas `Series.ewm(alpha=alpha, adjust=False).mean()` over finite values.
 fn ewm_series(vals: &[f64], alpha: f64) -> Vec<f64> {
     let mut out = Vec::with_capacity(vals.len());
     let mut prev = 0.0_f64;
@@ -38,8 +31,6 @@ fn ewm_series(vals: &[f64], alpha: f64) -> Vec<f64> {
     out
 }
 
-/// Exact match for pandas `rsi_wilder(close, period=14)`:
-/// `delta = close.diff()` (index 0 is NaN, so EWM starts at index 1 with min_periods=period).
 fn rsi_wilder_last(close: &[f64], period: usize) -> Option<f64> {
     if close.len() <= period {
         return None;
@@ -76,7 +67,6 @@ fn sma_last(vals: &[f64], window: usize) -> Option<f64> {
     Some(slice.iter().sum::<f64>() / (window as f64))
 }
 
-/// Sample standard deviation (`ddof = 1`), matching pandas `Series.rolling(window).std()`.
 fn std_last(vals: &[f64], window: usize) -> Option<f64> {
     if vals.len() < window || window < 2 {
         return None;
@@ -87,7 +77,6 @@ fn std_last(vals: &[f64], window: usize) -> Option<f64> {
     Some(var.sqrt())
 }
 
-/// Compute the 9 indicators for the last bar of `close`. Returns ordered `(name, value)` pairs.
 fn compute(close: &[f64]) -> Vec<(&'static str, f64)> {
     let ema12 = ewm_series(close, 2.0 / 13.0);
     let ema26 = ewm_series(close, 2.0 / 27.0);
@@ -163,38 +152,6 @@ fn run_csv(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn pg_connect() -> Result<Client, String> {
-    let host = env::var("PGHOST")
-        .unwrap_or_else(|_| "timescaledb.market-data.svc.cluster.local".to_string());
-    let user = env::var("PGUSER").unwrap_or_else(|_| "postgres".to_string());
-    let password = env::var("PGPASSWORD").map_err(|_| "PGPASSWORD not set".to_string())?;
-    let dbname = env::var("PGDATABASE").unwrap_or_else(|_| "postgres".to_string());
-    let mut cfg = postgres::Config::new();
-    cfg.host(&host).user(&user).password(&password).dbname(&dbname);
-    cfg.connect(NoTls).map_err(|e| format!("pg connect: {e}"))
-}
-
-fn record_job_run(client: &mut Client, started: DateTime<Utc>, status: &str, rows: i64, err: Option<&str>) {
-    if let Err(e) = client.execute(
-        "INSERT INTO job_runs (job_name, started_at, ended_at, status, rows_written, error) \
-         VALUES ('ta-compute', $1, now(), $2, $3, $4)",
-        &[&started, &status, &rows, &err],
-    ) {
-        eprintln!("WARN job_runs bookkeeping failed: {e}");
-    }
-}
-
-fn peak_rss_mb() -> Option<f64> {
-    let f = File::open("/proc/self/status").ok()?;
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
-        if let Some(rest) = line.strip_prefix("VmHWM:") {
-            let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
-            return Some(kb / 1024.0);
-        }
-    }
-    None
-}
-
 fn run_db() -> Result<i32, String> {
     let t0 = Instant::now();
     let started = Utc::now();
@@ -251,15 +208,13 @@ fn run_db() -> Result<i32, String> {
     }
     tx.commit().map_err(|e| format!("commit: {e}"))?;
     let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let rss_s = peak_rss_mb()
-        .map(|m| format!("{m:.1}MB"))
-        .unwrap_or_else(|| "n/a".to_string());
+    let rss_s = peak_rss_string();
     println!(
         "TA-COMPUTE-OK tickers={computed} skipped={skipped} wall_ms={wall_ms:.1} peak_rss={rss_s}"
     );
     let status = if computed > 0 { "ok" } else { "fail" };
     let err = if computed > 0 { None } else { Some("zero tickers computed") };
-    record_job_run(&mut client, started, status, i64::from(computed), err);
+    record_job_run(&mut client, "ta-compute", started, status, i64::from(computed), err);
     if computed == 0 {
         return Err("zero tickers computed".to_string());
     }
@@ -303,7 +258,6 @@ mod tests {
     #[test]
     fn monotonic_up_omits_rsi_like_pandas_na() {
         let closes: Vec<f64> = (1..=60).map(|i| 100.0 + i as f64).collect();
-        // avg_loss == 0 -> pandas divides by NA -> RSI14 dropped
         assert!(rsi_wilder_last(&closes, 14).is_none());
     }
 
