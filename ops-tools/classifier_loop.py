@@ -196,10 +196,12 @@ def evaluate_factors(records):
         }
 
     sector_audit = {}
+    sector_counts = {}
     for (uni, sec), rows in sorted(by_sector.items()):
         if len(rows) < MIN_COHORT_N:
             continue
         sec_metrics = {}
+        sector_counts[(uni, sec)] = len(rows)
         for f in FACTORS:
             ic = spearman_ic([x.get(f) for x in rows], [x["excess_ret"] for x in rows])
             sec_metrics[f] = ic
@@ -210,7 +212,8 @@ def evaluate_factors(records):
                 )
         sector_audit[(uni, sec)] = sec_metrics
 
-    return {"overall": overall, "by_sector": sector_audit, "warnings": warnings}
+    return {"overall": overall, "by_sector": sector_audit,
+            "by_sector_n": sector_counts, "warnings": warnings}
 
 
 # ---------------------------------------------------------------- 2. Archetype Cohort Validation
@@ -602,8 +605,8 @@ def psql(sql):
     if not cmd:
         sys.exit("set PSQL_CMD (see module docstring)")
     out = subprocess.run(
-        cmd + " -v ON_ERROR_STOP=1 -At -F, -c " + _q(sql),
-        shell=True, check=True, capture_output=True, text=True,
+        cmd + " -v ON_ERROR_STOP=1 -At -F,",
+        input=sql, shell=True, check=True, capture_output=True, text=True,
     )
     return out.stdout
 
@@ -649,6 +652,33 @@ def fetch_resolved_scores(horizon=91, days=365):
     return records
 
 
+def compute_measured_confidence(arch_eval, prior_n=30):
+    """EV-18: empirical confidence score per archetype from resolved hit rates.
+
+    Shrinks each cohort's empirical hit rate (share beating benchmark) toward
+    0.50 with Bayesian pseudo-count `prior_n`:
+      conf = (n * hit_rate + prior_n * 0.50) / (n + prior_n)
+    Returns {archetype: {"count": n, "confidence": conf, "mean_excess_ret": exc, "status": str}}.
+    """
+    out = {}
+    for arch, c in (arch_eval.get("cohorts") or {}).items():
+        n = int(c.get("count") or 0)
+        hr = c.get("hit_rate")
+        if n <= 0 or hr is None:
+            continue
+        conf = (n * float(hr) + prior_n * 0.50) / (n + prior_n)
+        status = ("high" if conf >= 0.55 and n >= 20
+                  else "low" if conf <= 0.45 and n >= 20
+                  else "neutral")
+        out[arch] = {
+            "count": n,
+            "confidence": round(conf, 4),
+            "mean_excess_ret": c.get("mean_excess_ret"),
+            "status": status,
+        }
+    return out
+
+
 def build_calibration_metric_rows(factor_eval, arch_eval, mb_eval, calibration, horizon=91, as_of=None):
     """Build structured rows for calibration_metrics table (schema 25).
 
@@ -662,13 +692,27 @@ def build_calibration_metric_rows(factor_eval, arch_eval, mb_eval, calibration, 
             int(st.get("n_periods") or 0),
             st.get("mean_ic"), st.get("ic_ir"), st.get("status"),
         ))
-    for (univ, sec, f), st in factor_eval.get("by_sector", {}).items():
-        rows.append((
-            ts, int(horizon), "sector_ic", f"{sec}:{f}", univ,
-            int(st.get("n_periods") or 0),
-            st.get("mean_ic"), None,
-            "distorted" if (st.get("mean_ic") or 0.0) < -0.05 else "healthy",
-        ))
+    by_sec_n = factor_eval.get("by_sector_n") or {}
+    for key, val in factor_eval.get("by_sector", {}).items():
+        if isinstance(key, tuple) and len(key) == 2 and isinstance(val, dict):
+            univ, sec = key
+            n_sec = int(by_sec_n.get(key) or 0)
+            for f, ic in val.items():
+                if ic is None:
+                    continue
+                rows.append((
+                    ts, int(horizon), "sector_ic", f"{sec}:{f}", univ,
+                    n_sec, ic, None,
+                    "distorted" if ic < -0.05 else "healthy",
+                ))
+        elif isinstance(key, tuple) and len(key) == 3 and isinstance(val, dict):
+            univ, sec, f = key
+            rows.append((
+                ts, int(horizon), "sector_ic", f"{sec}:{f}", univ,
+                int(val.get("n_periods") or 0),
+                val.get("mean_ic"), None,
+                "distorted" if (val.get("mean_ic") or 0.0) < -0.05 else "healthy",
+            ))
     for arch, c in arch_eval.get("cohorts", {}).items():
         rows.append((
             ts, int(horizon), "archetype_ret", arch, "ALL",
@@ -680,6 +724,11 @@ def build_calibration_metric_rows(factor_eval, arch_eval, mb_eval, calibration, 
             ts, int(horizon), "academic_archetype_ret", arch, "ALL",
             int(c.get("count") or 0),
             c.get("mean_excess_ret"), c.get("hit_rate"), "academic",
+        ))
+    for arch, mc in compute_measured_confidence(arch_eval).items():
+        rows.append((
+            ts, int(horizon), "measured_confidence", arch, "ALL",
+            mc["count"], mc["confidence"], mc["mean_excess_ret"], mc["status"],
         ))
     for g, st in mb_eval.get("gates", {}).items():
         rows.append((
@@ -730,8 +779,8 @@ def write_report_to_db(report_md):
     """Persist the calibration markdown report into stock_reports ('__calibration__')."""
     esc_md = report_md.replace("'", "''")
     sql = (
-        "INSERT INTO stock_reports (symbol, ts, report_md, sentiment_avg) "
-        f"VALUES ('__calibration__', date_trunc('day', now()), '{esc_md}', 0.0) "
+        "INSERT INTO stock_reports (symbol, ts, report_md) "
+        f"VALUES ('__calibration__', date_trunc('day', now()), '{esc_md}') "
         "ON CONFLICT (symbol, ts) DO UPDATE SET report_md = EXCLUDED.report_md"
     )
     psql(sql)

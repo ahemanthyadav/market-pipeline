@@ -35,6 +35,7 @@ OUT = "out/ev0"
 COST = {"SP500": 0.002, "NIFTY500": 0.004}          # per trade, §5 criterion 3
 EXISTING = ["ret_6m", "ret_12m", "pos_52w", "sma200_ratio", "low_vol"]  # composite price inputs
 NEW = ["ret_12_1", "near_high", "low_beta", "rev_1m"]                  # EV-3, EV-4, EV-5, reversal
+EV6_8 = ["risk_scaled_mom", "residual_mom"]                            # EV-6 (Barroso), EV-8 (Blitz)
 G21 = ["amihud", "max_daily_ret", "idio_vol"]                          # G-21 price/volume signals
 G21_EXTRA = ["industry_momentum", "distress_score"]  # needs sector/financials data (computed in run())
 MIN_NAMES = 50
@@ -115,16 +116,26 @@ def signals(px, vol, close):
     # idiosyncratic vol: residual std from market model r_i = a + b*r_m + e
     resid = r - beta.mul(mkt, axis=0)
     idio_vol = resid.rolling(252, min_periods=200).std()
+    vol_252 = r.rolling(252, min_periods=200).std()
+    ret_12_1 = px.shift(21) / px.shift(252) - 1
+    # EV-6: risk-scaled 12-1 momentum (Barroso & Santa-Clara 2015)
+    risk_scaled_mom = ret_12_1 / (vol_252.where(vol_252 > 1e-6) * np.sqrt(252))
+    # EV-8: residual momentum (Blitz, Huij & Martens 2011) — 12-1m Sharpe of market-model residuals
+    res_skip = resid.shift(21)
+    res_std = res_skip.rolling(231, min_periods=180).std()
+    residual_mom = res_skip.rolling(231, min_periods=180).mean() / res_std.where(res_std > 1e-6)
     out = {
         "ret_6m": px / px.shift(126) - 1,
         "ret_12m": px / px.shift(252) - 1,
-        "ret_12_1": px.shift(21) / px.shift(252) - 1,
+        "ret_12_1": ret_12_1,
         "near_high": px / hi,
         "pos_52w": (px - lo) / (hi - lo),
         "sma200_ratio": px / px.rolling(200, min_periods=180).mean(),
-        "low_vol": -r.rolling(252, min_periods=200).std(),
+        "low_vol": -vol_252,
         "low_beta": -beta,
         "rev_1m": -(px / px.shift(21) - 1),
+        "risk_scaled_mom": risk_scaled_mom,
+        "residual_mom": residual_mom,
         # G-21: higher score = better (illiquidity negated, idio vol negated)
         "amihud": -amihud,
         "max_daily_ret": max_daily_ret,
@@ -399,7 +410,7 @@ def run(price_cols, start):
             if member is not None:
                 print(f"{uni}: point-in-time membership applied "
                       f"({int(member.values.sum())} symbol-months)", flush=True)
-            for name in EXISTING + NEW + G21 + G21_EXTRA:
+            for name in EXISTING + NEW + EV6_8 + G21 + G21_EXTRA:
                 ctrl = {c: sig[c].loc[me] for c in EXISTING if c != name}
                 m = evaluate(sig[name].loc[me], fwd, liq, ctrl, COST.get(uni, 0.003),
                              member_me=member)

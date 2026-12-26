@@ -200,8 +200,32 @@ class ClassifierLoopTest(unittest.TestCase):
         kinds = {r[2] for r in rows}
         self.assertIn("factor_ic", kinds)
         self.assertIn("archetype_ret", kinds)
+        self.assertIn("measured_confidence", kinds)
         self.assertIn("mb_gmv", kinds)
         self.assertIn("shrunk_weight", kinds)
+
+    def test_build_calibration_rows_handles_evaluate_factors_sector_shape_and_ev18(self):
+        f_eval = {
+            "overall": {},
+            "by_sector": {("SP500", "Financials"): {"value": -0.12, "quality": 0.08}},
+            "by_sector_n": {("SP500", "Financials"): 42},
+        }
+        a_eval = {
+            "cohorts": {
+                "Quality Compounder": {"count": 100, "mean_excess_ret": 0.03, "hit_rate": 0.65},
+                "Value Trap": {"count": 50, "mean_excess_ret": -0.04, "hit_rate": 0.30},
+            }
+        }
+        rows = cl.build_calibration_metric_rows(f_eval, a_eval, {}, {}, horizon=30, as_of="2026-12-26")
+        sec_rows = [r for r in rows if r[2] == "sector_ic"]
+        self.assertEqual(len(sec_rows), 2)
+        self.assertEqual(sec_rows[0][4], "SP500")
+        self.assertEqual(sec_rows[0][5], 42)
+        mc = {r[3]: (r[6], r[8]) for r in rows if r[2] == "measured_confidence"}
+        self.assertEqual(mc["Quality Compounder"][1], "high")
+        self.assertEqual(mc["Value Trap"][1], "low")
+        self.assertGreater(mc["Quality Compounder"][0], 0.55)
+        self.assertLess(mc["Value Trap"][0], 0.45)
 
 
 if __name__ == "__main__":

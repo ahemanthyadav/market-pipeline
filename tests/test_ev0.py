@@ -448,5 +448,31 @@ class EV10To14Test(unittest.TestCase):
         self.assertGreater(fp["net_payout_yield"].loc[last, "A"], fp["net_payout_yield"].loc[last, "B"])
 
 
+class EV6And8Test(unittest.TestCase):
+    """EV-6 (risk-scaled momentum) and EV-8 (residual momentum)."""
+
+    def test_risk_scaled_and_residual_momentum(self):
+        idx = pd.bdate_range("2020-01-01", periods=450)
+        rng = np.random.default_rng(42)
+        mkt = rng.normal(0.0005, 0.01, 450)
+        # CALM: steady +0.0008 alpha + 1.0*mkt; WILD: same drift with 5x extra noise; LAGGARD: negative alpha
+        calm_r = mkt + 0.0008 + rng.normal(0, 0.002, 450)
+        wild_r = mkt + 0.0008 + rng.normal(0, 0.030, 450)
+        lag_r = mkt - 0.0008 + rng.normal(0, 0.002, 450)
+        px = pd.DataFrame({
+            "CALM": 100.0 * np.exp(np.cumsum(calm_r)),
+            "WILD": 100.0 * np.exp(np.cumsum(wild_r)),
+            "LAG": 100.0 * np.exp(np.cumsum(lag_r)),
+        }, index=idx)
+        s = ev0.signals(px, px * 0 + 1e6, px)
+        for name in ev0.EV6_8:
+            self.assertIn(name, s)
+            self.assertEqual(s[name].shape, px.shape)
+        self.assertGreater(s["risk_scaled_mom"]["CALM"].iloc[-1],
+                           s["risk_scaled_mom"]["WILD"].iloc[-1])
+        self.assertGreater(s["residual_mom"]["CALM"].iloc[-1],
+                           s["residual_mom"]["LAG"].iloc[-1])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
