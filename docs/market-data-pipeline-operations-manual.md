@@ -1217,15 +1217,8 @@ Workstation cron 03:30 local → `out/logs/k3s-backup.log`; `pull-backups.py --p
 # 5. sudo systemctl start k3s → kubectl get nodes (agents keep trusting the restored CA and reconnect).
 #    rm -rf /tmp/k3s-cp-backup* afterwards — it holds the join token and the CA private keys.
 ```
-**Rehearsal record (2026-11-26):** archive `k3s-cp-backup-2026-11-27.tar.gz` (1.5 MB, 1,879 kine rows) restored into a
-throwaway `rancher/k3s:v1.36.4-k3s1` container on the workstation — Docker `--internal` network (no route to the LAN,
-so it could not touch the real cluster), fixed container address, `server --disable traefik --disable-agent
---node-ip/--advertise-address/--bind-address/--tls-san <container address>`. Timings: sha256 check + extract < 1 s,
-copy-in + start to a serving API **2 s**. `kubectl get nodes` listed all 7 nodes; `market-data` held the same object
-counts as live (45 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); the restored server CA
-fingerprint equals the live cluster's, so agents would trust it. Not covered: agents reconnecting (needs the real
-address) and a k3s install from scratch on new hardware. Two false starts worth knowing: k3s exits on a network with
-no default route unless the addresses are given explicitly, and step 4b above.
+**Rehearsal record (2026-12-25, k3s v1.37.2+k3s1):** archive `k3s-cp-backup-2026-12-25.tar.gz` (2.4 MB, `sha256sum` OK, SQLite `PRAGMA integrity_check = ok`, 1,880 kine rows) restored into a throwaway `rancher/k3s:v1.37.2-k3s1` container on the workstation — Docker `--internal` network (no route to LAN), fixed container IP, `--disable traefik --disable-agent` + explicit bind/advertise/SAN flags + step 4b (`dynamic-cert.json` removed). Timings: sha256 + extract **71 ms**, container start to `/readyz` **2.3 s** (2,277 ms). `kubectl get nodes` listed all 5 live nodes (`minipc`, `pi1`, `pi2`, `pi3` on v1.37.2+k3s1; `ahytx2-desktop` on v1.35.3+k3s1); `market-data` object counts matched the 03:30 backup snapshot (46 scheduled jobs — 1 pre-cleanup `edgar-fetcher`/`sdmx-fetcher` delta vs the current 45 CronJobs — 4 Deployments, 1 StatefulSet, 14 Secrets, 7 ConfigMaps, 1 PVC); restored `server-ca.crt` SHA-256 fingerprint matched `~/.kube/pi-cluster.yaml` identically (`CA_MATCH=YES`). Container, network, and temp dir destroyed afterwards.
+**Earlier rehearsal (2026-11-26, k3s v1.36.4+k3s1):** archive `k3s-cp-backup-2026-11-27.tar.gz` (1.5 MB, 1,879 kine rows) restored into `rancher/k3s:v1.36.4-k3s1` in **2 s**; all 7 nodes (pre-Orin removal) and CA fingerprint matched. Not covered by container rehearsals: agents reconnecting over the real LAN IP and a fresh OS/k3s install on replacement hardware. Two false starts worth knowing: k3s exits on a network with no default route unless the addresses are given explicitly, and step 4b above.
 
 ### Verify backup ran (daily 01:30 UTC)
 ```bash
@@ -1400,10 +1393,7 @@ old/new rows never compare — re-embed a day with the job if search looks thin.
    ^CNXAUTO / ^CNXFMCG / NIFTYAUTO.NS / NIFTYFMCG.NS all confirmed dead on
    Yahoo (current-quote ghost only, no history) — NSE direct (session-cookie
    API, like fiidii-fetcher) or jugaad-data are the only remaining avenues.
-3. ~~Grafana alert rules not configured~~ ✅ 4 rules live (2026-10-12): stale feed, VIX > 30, FII < −5000 Rs cr, 7-day sentiment < −0.15,
-   all to the Telegram contact point (telegram-bot doc §3.3). Known noise: the stale-feed rule counts every `fresh=false` heartbeat row, so it
-   keeps firing while `stock_fundamentals` (weekly, next full pass Sat 10-17) and `stock_scores` are stale — it clears only after the next
-   daily `pipeline-health` run (08:45 UTC) following the data. Re-tune FII/sentiment at ~60 days of history.
+3. ~~Grafana alert rules not configured~~ ✅ 5 rules live (re-tuned **2026-12-25**): stale feed, VIX > 30, FII < −8000 Rs cr (raised from −5000 using 58 trading days), 7-day sentiment < −0.07 (lowered from −0.15 using 68 post-10-12 rolling days), and ML-1 anomaly spike (OS-2), all routed to the Telegram contact point (telegram-bot doc §3.3).
 4. ~~TX2 LAN IP still DHCP~~ ✅ resolved 2026-10-03: router DHCP reservation
    (user-confirmed); host stays DHCP client by design.
 5. news_sentiment / raw_headlines have NO unique constraints yet (INSERT-only

@@ -251,14 +251,15 @@ chat id from the Secret — never plain `kubectl apply -f`) →
 **wait ~60 s before deleting the pod** (F32: a pod recreated too fast can
 mount the previous ConfigMap revision and crash-loop on the old error).
 Alerting is **all-or-nothing per file** — one bad rule takes the contact point
-down and crash-loops Grafana (F29–F31). Current thresholds (retuned 2026-10-12 from the data on hand; live):
+down and crash-loops Grafana (F29–F31). Current thresholds (FII & sentiment re-tuned **2026-12-25** from ~60–68 days of real history; live):
 
 | Rule | Trigger | Tuning note |
 |---|---|---|
 | Stale pipeline feed | `pipeline_heartbeat` fresh=false count > 0 | solid as-is |
-| VIX above 30 | `^VIX` close > 30 | raised from 25: since 2016 VIX closed > 25 on 14 % of days, > 30 on 5.7 %, > 35 on 2.3 % |
-| Large FII outflow | latest FII net < −5000 Rs cr | raised from −3000 (7 of the 8 recorded days were below it; fired at −12,944 on day one). Only 8 days of history — **re-tune at ~60 days** |
-| Sentiment drop | 7-day mean `sentiment_score` < −0.15 | added to the live config 2026-10-12 (it was in the repo but never applied); daily means so far: min −0.146, avg 0.02, sd 0.12 over ~2 weeks (source mix changed 10-12) — re-tune from real firings |
+| VIX above 30 | `^VIX` close > 30 | raised from 25 (2026-10-12): since 2016 VIX closed > 25 on 14 % of days, > 30 on 5.7 %, > 35 on 2.3 % |
+| Large FII outflow | latest FII net < −8000 Rs cr | re-tuned **2026-12-25** from −5000 using 58 trading days (2026-09-29 → 2026-12-24: min −12,944, p05 −9,559, p10 −5,536, median +1,045). −5000 fired on 7/58 (12.1 %); −8000 sits in the natural gap (−6,121 vs −9,430), firing on 5/58 (8.6 % overall, 1/50 = 2 % post-Oct-8) |
+| Sentiment drop | 7-day mean `sentiment_score` < −0.07 | re-tuned **2026-12-25** from −0.15 using 68 post-10-12 rolling days (mean +0.0155, sd 0.0463, p05 −0.0663, min −0.0862). Original −0.15 was calibrated on daily means (sd 0.12) rather than 7-day rolling means (sd 0.046) — 3.6σ below mean, fired 0/88 days. −0.07 sits just past p05 and fires on 3/68 (4.4 %), matching VIX > 30's ~5 % tail |
+| Data-quality anomaly spike | `app.data_anomalies` critical/warning (24 h) > 0 | added with OS-2; fires on ML-1 critical/warning anomalies |
 
 ### 3.4 Validate the alert chain end-to-end (no test endpoint exists, F31)
 Channel sanity check first — token + chat id + pi0 egress DNS in one shot

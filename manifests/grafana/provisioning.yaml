@@ -213,7 +213,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - -5000
+                          - -8000
                         type: lt
                       operator:
                         type: and
@@ -234,14 +234,14 @@ data:
                   type: threshold
             annotations:
               summary: "FII net: {{ $values.B }} Rs cr"
-              description: "Latest FII net below -5000 Rs cr (raised from -3000 on 2026-10-12: 7 of the 8 days recorded so far were below -3000, 5 of 8 below -5000 — only 8 days of history exist, so re-tune once ~60 days accumulate)."
+              description: "Latest FII net below -8000 Rs cr (re-tuned 2026-12-25 from -5000 using 58 trading days 2026-09-29..2026-12-24: p05=-9559, p10=-5536, median=+1045; <-5000 fired on 7/58=12.1%, <-8000 fires on 5/58=8.6% overall and 1/50=2% post-Oct-8, matching VIX>30 tail cadence)."
             labels:
               severity: warning
           # Sentiment-drop rule — finds Tier 1 #1's last candidate, added
           # 2026-10-09. Same 7-day AVG(sentiment_score) the digest reports
           # (digest.py), so alert and digest can never disagree on the number.
-          # Threshold -0.15 is a first guess like the original VIX 25 / FII -3000 (now 30 / -5000) — tune
-          # from real firings per telegram-bot doc §3.3.
+          # Re-tuned 2026-12-25 from -0.15 to -0.07 using 68 post-10-12 rolling
+          # days (mean=+0.0155, sd=0.0463, p05=-0.0663; -0.15 never fired).
           - uid: sentiment-drop
             title: Sentiment drop
             condition: B
@@ -272,7 +272,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - -0.15
+                          - -0.07
                         type: lt
                       operator:
                         type: and
@@ -293,7 +293,7 @@ data:
                   type: threshold
             annotations:
               summary: "7-day sentiment: {{ $values.B }}"
-              description: "7-day news_sentiment mean below -0.15 (threshold tunable in this file). Compare with the digest's 7-day sentiment line — same query."
+              description: "7-day news_sentiment mean below -0.07 (re-tuned 2026-12-25 from -0.15 using 68 post-10-12 rolling days: mean=+0.0155, sd=0.0463, p05=-0.0663, min=-0.0862; -0.15 was 3.6 sigma below mean and fired 0/88 days; -0.07 sits just past p05 and fires on 3/68=4.4%). Compare with the digest's 7-day sentiment line — same query."
             labels:
               severity: warning
           - uid: anomaly-spike

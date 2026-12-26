@@ -21,6 +21,6 @@ identical, 0 duplicates; planning 34 s → 34 ms. New chunks: 1 year (`06e-chunk
 - AGENTS rule 9: hot-path queries carry a `ts >=` bound.
 - `merge_chunks` is a PROCEDURE (`CALL`; chunk list passed via psql `\gset`). Script:
   `ops-tools/sql/2026-10-18-merge-weekly-chunks.sql`. Never merge the current year while writers are live.
-- The 2026 weekly chunks of both tables remain; merge them after the year ends (an annual maintenance item).
-- Small hypertables (fx, yields, scores…) keep 7-day chunks — revisit when any exceeds ~150 chunks
+- The 2026 weekly chunks (`2026-01-01..2026-12-18`) were merged on **2026-12-25** after verifying `marketdata-2026-12-25.dump` (`stock_prices` 109→67, `index_prices` 143→102, `bond_yields` 111→69, `fx_rates` 74→32; live `2026-12-18..2027-12-18` 365-day chunks untouched; script updated with `< 300 days` + `range_end <= next Jan 1` guard).
+- Small hypertables (capital_flows, news_sentiment, scores…) keep 7-day chunks — revisit annually when any exceeds ~150 chunks
   (`SELECT hypertable_name, count(*) FROM timescaledb_information.chunks GROUP BY 1`).
