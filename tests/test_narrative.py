@@ -172,5 +172,66 @@ class NarrativeGroundingTest(unittest.TestCase):
         self.assertEqual(factcheck.check_directional_consistency("Revenue grew 10%.", facts), [])
 
 
+class LangfuseTracingTest(unittest.TestCase):
+    """Regression (2026-12-25): Langfuse v5 start_as_current_observation() rejects tags=."""
+
+    def test_start_run_trace_passes_tags_via_propagate_attributes_not_observation(self):
+        import contextlib
+        import langfuse_tracing as lt
+
+        seen = {}
+
+        class FakeLF:
+            def create_trace_id(self, seed):
+                return f"trace-{seed}"
+
+            def start_as_current_observation(self, *, trace_context=None, name=None, as_type=None, metadata=None):
+                seen["obs"] = (trace_context, name, as_type, metadata)
+                return contextlib.nullcontext()
+
+        def fake_propagate(*, session_id=None, tags=None):
+            seen["attr"] = (session_id, tags)
+            return contextlib.nullcontext()
+
+        orig = (lt._HAS_LANGFUSE, lt._langfuse, lt.TraceContext, lt.propagate_attributes)
+        try:
+            lt._HAS_LANGFUSE = True
+            lt._langfuse = FakeLF()
+            lt.TraceContext = lambda trace_id: {"trace_id": trace_id}
+            lt.propagate_attributes = fake_propagate
+            ran = False
+            with lt.start_run_trace("llm-narrative", "daily_market", "2026-12-26"):
+                ran = True
+            self.assertTrue(ran)
+            self.assertEqual(seen["obs"][1], "marketdata:llm-narrative")
+            self.assertEqual(seen["attr"][0], "llm-narrative:2026-12-26")
+            self.assertIn("llm-narrative", seen["attr"][1])
+        finally:
+            lt._HAS_LANGFUSE, lt._langfuse, lt.TraceContext, lt.propagate_attributes = orig
+
+    def test_start_run_trace_fails_open_when_sdk_raises(self):
+        import langfuse_tracing as lt
+
+        class BrokenLF:
+            def create_trace_id(self, seed):
+                raise RuntimeError("sdk mismatch")
+
+        orig = (lt._HAS_LANGFUSE, lt._langfuse)
+        try:
+            lt._HAS_LANGFUSE = True
+            lt._langfuse = BrokenLF()
+            ran = False
+            with lt.start_run_trace("llm-narrative", "daily_market", "2026-12-26"):
+                ran = True
+            self.assertTrue(ran)
+        finally:
+            lt._HAS_LANGFUSE, lt._langfuse = orig
+
+    def test_observe_llm_call_wraps_function_without_typeerror(self):
+        import langfuse_tracing as lt
+        fn = lt.observe_llm_call(lambda x: x)
+        self.assertEqual(fn(42), 42)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

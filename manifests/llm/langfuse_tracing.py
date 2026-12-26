@@ -35,12 +35,13 @@ from functools import wraps
 from typing import Callable, Optional
 
 try:
-    from langfuse import Langfuse, observe  # noqa: E402
+    from langfuse import Langfuse, observe, propagate_attributes  # noqa: E402
     from langfuse.types import TraceContext
     _HAS_LANGFUSE = True
 except Exception:  # langfuse not installed: tracing stays optional
     Langfuse = None  # type: ignore[assignment]
     observe = None  # type: ignore[assignment]
+    propagate_attributes = None  # type: ignore[assignment]
     TraceContext = None  # type: ignore[assignment]
     _HAS_LANGFUSE = False
 
@@ -107,11 +108,14 @@ def _get_langfuse() -> Optional["Langfuse"]:  # type: ignore[name-defined]
 def flush() -> None:
     """Flush pending traces to Langfuse. Call before process exit.
 
-    No-op when langfuse is unavailable.
+    No-op when langfuse is unavailable; never raises so observability cannot fail a job.
     """
     lf = _get_langfuse()
     if lf is not None:
-        lf.flush()
+        try:
+            lf.flush()
+        except Exception as exc:
+            print(f"WARN langfuse flush failed: {exc}", flush=True)
 
 
 def _maybe_observe(name: str, as_type: str) -> Callable[[Callable], Callable]:
@@ -155,7 +159,8 @@ def start_run_trace(job_name: str, kind: str, run_id: str):
             ... run the job ...
 
     All @observe observations inside this block nest under this trace.
-    When langfuse is unavailable this is a no-op context manager.
+    When langfuse is unavailable (or raises on setup), degrades to a no-op so
+    observability never crashes a pipeline job.
     """
     if not _HAS_LANGFUSE:
         yield
@@ -164,24 +169,40 @@ def start_run_trace(job_name: str, kind: str, run_id: str):
     if lf is None:
         yield
         return
-    trace_id = lf.create_trace_id(seed=run_id)
-    trace_context = TraceContext(trace_id=trace_id)
-    with lf.start_as_current_observation(
-        trace_context=trace_context,
-        name=f"marketdata:{job_name}",
-        as_type="span",
-        metadata={
-            "feature": "llm-pipeline",
-            "job": job_name,
-            "kind": kind,
-            "run_id": run_id,
-        },
-        tags=["marketdata", "llm-pipeline", job_name, kind],
-    ):
+    tags = ["marketdata", "llm-pipeline", job_name, kind]
+    try:
+        trace_id = lf.create_trace_id(seed=run_id)
+        trace_context = TraceContext(trace_id=trace_id)
+        obs_cm = lf.start_as_current_observation(
+            trace_context=trace_context,
+            name=f"marketdata:{job_name}",
+            as_type="span",
+            metadata={
+                "feature": "llm-pipeline",
+                "job": job_name,
+                "kind": kind,
+                "run_id": run_id,
+            },
+        )
+        attr_cm = (
+            propagate_attributes(session_id=f"{job_name}:{run_id}", tags=tags)
+            if propagate_attributes is not None
+            else None
+        )
+    except Exception as exc:
+        print(f"WARN langfuse start_run_trace disabled: {exc}", flush=True)
         yield
+        return
+
+    with obs_cm:
+        if attr_cm is not None:
+            with attr_cm:
+                yield
+        else:
+            yield
 
 
 def observe_llm_call(func: Callable) -> Callable:
     """Decorate an LLM-calling function (returns (text, model)) so its
     generation is traced. No-op when langfuse is unavailable."""
-    return _maybe_observe(f"llm.{func.__name__}", "generation", func)
+    return _maybe_observe(f"llm.{func.__name__}", "generation")(func)
