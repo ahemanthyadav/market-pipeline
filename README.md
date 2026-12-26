@@ -19,7 +19,7 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain, schema keys through 34, pg_st
         ├──▶ Grafana v12 (minipc, tailnet-only, 17 provisioned dashboards: TimescaleDB + Prometheus + Loki, alert rules)
         ├──▶ Observability: llm-prometheus (tx2, /mnt/tx2-ssd/prometheus-data), Loki (minipc, 3.1.0), Fluent Bit DaemonSet (5/5), Alertmanager (pi3)
         ├──▶ openbb-api (minipc, :6900, openbb:v3, ClusterIP — backs Telegram /openbb)
-        ├──▶ marketview (pi1, v18, tailnet-exposed, FastAPI explorer + Kronos overlay)
+        ├──▶ marketview (pi1, v19, tailnet-exposed, FastAPI explorer + Kronos overlay)
         ├──▶ Telegram Bot (pi1, v58, morning digest + two-way commands + /openbb + /kronos)
         └──▶ pg-backup (daily pg_dump to pi3 SSD, 7-day retention)
 ```
@@ -49,7 +49,7 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain, schema keys through 34, pg_st
 | Node | Hardware | Role |
 |------|----------|------|
 | `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana (17 dashboards) + `loki` (`grafana/loki:3.1.0`) + `openbb-api` (`:6900`, `openbb:v3`) + `kube-state-metrics` (`llm` ns) + 9 `local/marketdata-openbb:v3` CronJobs; Kronos ONNX (`:8081`); `k3s-watchdog.sh` (`*/2`) |
-| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v58`), `marketview` (`v18`, tailnet-exposed) (pinned); floating ingestion |
+| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v58`), `marketview` (`v19`, tailnet-exposed) (pinned); floating ingestion |
 | `pi2` | Pi 3 B+, 1 GB | CPU ingestion worker |
 | `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager` (pinned); floating ingestion |
 | `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB (`pg_stat_statements`), `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`), sentiment, NER, LLM gateway, `arm64` image builds |

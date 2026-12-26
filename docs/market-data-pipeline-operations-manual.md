@@ -207,21 +207,21 @@ alias cluster-health='kpn && echo "---" && mcj && echo "---" && mpods'
 | pi0 | Pi 1 B+, 512 MB | <pi0-ip> | <pi0-tailnet-ip> (joined 2026-10-11) | Pi-hole v6.4.3 + unbound (DNS) |
 | pi1 | Pi 3 B, 1 GB, 233 GB SSD | <pi1-ip> | <pi1-tailnet-ip> | k3s worker (ingestion pool) |
 | pi2 | Pi 3 B+, 1 GB | <pi2-ip> | <pi2-tailnet-ip> | k3s worker (formerly control-plane; moved to k3s-cp on N100, 2026-11-16) |
-| k3s-cp | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | k3s control-plane (tainted `CriticalAddonsOnly=true:NoExecute`); pinned Grafana + `openbb-api` + `kube-state-metrics` + 9 OpenBB CronJobs; host Kronos ONNX (`:8081`) + `k3s-watchdog.sh` |
-| pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | k3s worker; `pg-backup`, `alertmanager`, `llm-prometheus` pinned here |
-| ahytx2-desktop | Jetson TX2, 7.7 GB | <tx2-ip> (router DHCP reservation, confirmed 2026-10-03) | <tx2-tailnet-ip> | GPU/tainted worker; DB host |
-| orin1 | Orin Nano, 8 GB | <orin1-ip> | — | **Standalone** (not in k3s), STT standalone (whisper.cpp GPU on port 8000) **DOWN since 2026-11-27 power cut** |
-| orin2 | Orin Nano, 8 GB | <orin2-ip> | — | **Standalone** (not in k3s), TTS standalone (Piper GPU on port 8001) |
+| k3s-cp | N100 mini PC, 4 cores / 16 GB, amd64 | <K3S_CP_IP> | <K3S_CP_TS_IP> | k3s control-plane (tainted `CriticalAddonsOnly=true:NoExecute`); pinned Grafana (17 dashboards) + `loki` (`grafana/loki:3.1.0`) + `openbb-api` + `kube-state-metrics` + 9 OpenBB jobs; host Kronos ONNX (`:8081`) + `k3s-watchdog.sh` |
+| pi3 | Pi 3 B, 1 GB | <pi3-ip> | <pi3-tailnet-ip> | k3s worker; `pg-backup`, `alertmanager` pinned here |
+| ahytx2-desktop | Jetson TX2, 7.7 GB | <tx2-ip> (router DHCP reservation, confirmed 2026-10-03) | <tx2-tailnet-ip> | GPU/tainted worker; DB host (`timescaledb-0`), `llm-gateway`, `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`) |
+| orin1 | Orin Nano, 8 GB | <orin1-ip> | — | **Standalone** (not in k3s), STT standalone (whisper.cpp GPU on port 8000); UP (verified 2026-12-26) |
+| orin2 | Orin Nano, 8 GB | <orin2-ip> | — | **Standalone** (not in k3s), TTS standalone (Piper GPU on port 8001); UP (verified 2026-12-26) |
 
 - Per-node jobs, pinned workloads and blast radius: see `node-roles.md` (2026-11-15). Live check 2026-11-15: pi2 is
   **cordoned** (`SchedulingDisabled`) since 2026-10-10 06:11 UTC (taint `timeAdded`; set during the outage recovery — reason
   inferred, not recorded). **Superseded 2026-11-16:** control plane moved to minipc/N100; pi2 is now an uncordoned plain worker.
   Do not re-cordon.
 - k3s: server **v1.37.2+k3s1** on k3s-cp/minipc (upgraded 2026-11-26 by binary swap; rollback binary `/usr/local/bin/k3s.v1.36.4` deleted from all nodes on 2026-12-13 after the two-week grace period); agents v1.37.2 on the Pis (same day), **pinned v1.35.3+k3s1 on TX2**. Orins: k3s-agent removed 2026-12-14, now run voice-services standalone via systemd + Docker.
-- **Label/taint update (2026-12-14):** Orin nodes are now **standalone** (not in k3s cluster) and **DOWN since 2026-11-27 power cut**. k3s-agent removed
+- **Label/taint update (2026-12-14):** Orin nodes are now **standalone** (not in k3s cluster; both verified UP 2026-12-26 via `collect-node-stats.sh`). k3s-agent removed
   from both orin1/orin2 to reclaim ~300-500 MB RAM each. Orin taint `gpu=orin:NoSchedule` removed.
   Voice services run as standalone systemd + Docker services:
-  - orin1: STT standalone (whisper.cpp GPU on port 8000) — **DOWN since 2026-11-27 power cut**
+  - orin1: STT standalone (whisper.cpp GPU on port 8000)
   - orin2: TTS standalone (Piper GPU on port 8001)
 - **TX2's GPU is not exposed to Kubernetes:** the node carries the GPU-present label but advertises **no GPU
   allocatable capacity** — the NVIDIA device plugin runs only on orin1/orin2. Reach TX2's GPU through the GPU
@@ -382,15 +382,18 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 ### Always-on / one-shot resources
 
 - StatefulSet `timescaledb` (1×, TX2): 1 Gi req / 2 Gi lim RAM; PGDATA on PV.
-- Deployment `grafana` (1×, **minipc**): `grafana/grafana:12.2.0`, 11 provisioned dashboards, tailnet-only.
+- Deployment `grafana` (1×, **minipc**): `grafana/grafana:12.2.0`, 17 provisioned dashboards (TimescaleDB + Prometheus + Loki datasources), tailnet-only.
+- Deployment `loki` (1×, **minipc**, namespace `llm`): `grafana/loki:3.1.0`, centralized log store fed by `fluent-bit`.
+- DaemonSet `fluent-bit` (5/5 nodes, namespace `llm`): `fluent/fluent-bit:3.1.9`, ships container logs to `loki`.
 - Deployment `openbb-api` (1×, **minipc**): `local/marketdata-openbb:v3` (ClusterIP `:6900`), serves delayed US quotes/profiles/news for Telegram `/openbb`.
 - Deployment `kube-state-metrics` (1×, **minipc**, namespace `llm`): cluster/pod/PVC metrics for ADR 0033 Prometheus alerts (`manifests/monitoring/kube-state-metrics.yaml`).
 - Deployment `llm-gateway` (1×, **TX2**, namespace `llm`): the shared LLM gateway (~650 MiB, own `litellm` DB on the
   same TimescaleDB) — ADR 0022; every LLM/embedding call in the pipeline goes through it (never a scoring input).
 - Deployment `telegram-bot` (1×, **pi1**): `local/telegram-digest:v58` (two-way listener, `/openbb` via `openbb-api`, `/kronos [symbol]` on live 128-day bars).
 - Deployment `marketview` (1×, **pi1**): the web app — ADR 0027; code lives in the sibling repo `../marketview`,
-  image `local/marketview:v18` (built on TX2 per §6, imported on pi1 only; includes `/ideas` + Kronos prediction overlay).
-- Deployments `llm-prometheus` (`Recreate` strategy) + `alertmanager` (each 1×, **pi3**, namespace `llm`) + DaemonSet `llm-node-exporter` (5/5 nodes, namespace `llm`).
+  image `local/marketview:v19` (built on TX2 per §6, imported on pi1 only; tailnet-exposed on `pi1`; includes `/ideas` + Kronos prediction overlay).
+- Deployment `llm-prometheus` (1×, **TX2**, namespace `llm`, `Recreate` strategy): `prom/prometheus:v2.53.0`, persistent `/mnt/tx2-ssd/prometheus-data` (15d/2GB retention, 9/9 targets up, 14/14 rules ok).
+- Deployment `alertmanager` (1×, **pi3**, namespace `llm`) + DaemonSet `llm-node-exporter` (5/5 nodes, namespace `llm`).
 - PV `timescaledb-tx2-ssd` 30 Gi, hostPath `/mnt/tx2-ssd/pgdata`, nodeAffinity
   TX2, ReclaimPolicy **Retain** (deleting a PVC never deletes data).
 - Service `timescaledb` (headless): `timescaledb.market-data.svc.cluster.local:5432`.
@@ -401,16 +404,14 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
   `telegram-bot` (bot token + chat id — applied out-of-band per ADR 0009, no
   manifest file).
 - ConfigMaps: `timescaledb-schema`, `grafana-provisioning`, `grafana-dashboards`.
-- Grafana Deployment (1×, **minipc** since 2026-12-22, `CriticalAddonsOnly` toleration) + Service :3000; 11 provisioned dashboards (Overview, Indices, FX-Commodities-Yields, Sentiment-News, Capital-Flows, Stock Screener, Valuation/Sectors/Factors/Membership, Data Quality, DB Health).
-  Alerting (2026-10-09, ADR 0009): Telegram contact point (Secret
+- Grafana Deployment (1×, **minipc** since 2026-12-22, `CriticalAddonsOnly` toleration) + Service :3000; 17 provisioned dashboards across 3 datasources (`timescaledb`, `prometheus`, `loki`).
+  Alerting (2026-10-09, ADR 0009; hardened 2026-12-26): Telegram contact point (Secret
   `telegram-bot`; chatid rendered in at apply time by
-  `ops-tools/apply-grafana-provisioning.sh` — F29 — token env-expanded), policy tree → `telegram` receiver, 3 rules every 10m
-  (stale feed, VIX>25, FII<−3000 Rs cr). NOTE: Grafana exits on any
+  `ops-tools/apply-grafana-provisioning.sh` — F29 — token env-expanded), policy tree → `telegram` receiver, **8 provisioned alert rules** (`stale-feed`, `vix-spike`, `fii-outflow`, `sentiment-drop`, `anomaly-spike`, `job-runs-failures`, `pg-backup-stale`, `job-runtime-regression`; `execErrState: Alerting` on operational rules). NOTE: Grafana exits on any
   alerting-provisioning error and the section is all-or-nothing per file —
   a bad alerting.yaml crash-loops the pod (finds F29–F32).
 - Telegram two-way listener (2026-10-09, Tier 2): Deployment `telegram-bot`
-  (1×, pi1), `local/telegram-digest:v47` (since 2026-10-10: stock/watchlist/
-  screener/world commands, telegram-bot doc §1a) with `args: bot.py` — the ONLY
+  (1×, pi1), `local/telegram-digest:v58` (stock/watchlist/screener/world/`/openbb`/`/kronos` commands, telegram-bot doc §1a) with `args: bot.py` — the ONLY
   getUpdates consumer (Telegram 409s a second poller; the digest CronJob and
   Grafana only sendMessage). Multi-user (ADR 0012, v8): answers the owner + `bot_users`
   members, each with their own watchlist/digest/alerts; logs+ignores everyone else (owner gets one access notice per
@@ -964,10 +965,11 @@ bash tests/run-all.sh                    # full unit suite; run whole, never pip
 kubectl -n market-data port-forward svc/grafana 3000:3000
 # Open http://localhost:3000
 # User: admin | Password: GRAFANA_ADMIN_PASSWORD in .secrets.env
-# 11 provisioned dashboards (manifests/grafana/dashboards.yaml, counted 2026-10-30):
+# 17 provisioned dashboards (manifests/grafana/dashboards.yaml, verified 2026-12-26):
 # Overview, Indices (named ticker variable — "Nifty 50 (^NSEI)" labels via
 # ticker_names), Markets, Sentiment, Flows, Screener, Derived Metrics,
-# Valuation, Sectors, Dossier, Factors
+# Valuation, Sectors, Data Quality, DB Health, Pipeline Health, Dossier,
+# Factors, Cluster & LLM Infra, Pipeline & Cluster Logs, Pipeline Performance
 ```
 **⚠️ GRAFANA UI "NO DATA" FIX (required on first load):**
 1. **Time picker (top-right) → "Last 90 days" / "All time" → Click Apply**

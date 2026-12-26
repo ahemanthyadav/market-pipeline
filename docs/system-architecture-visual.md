@@ -86,17 +86,19 @@ flowchart TB
     W2 -->|k3s agent (pinned v1.35.3+k3s1)| API
 ```
 
-**Node responsibilities (live, 2026-12-25):**
+**Node responsibilities (live, 2026-12-26):**
 
 | Node | Role | Runs |
 |------|------|------|
-| minipc (k3s-cp) | Control plane (N100, 16 GB, amd64) | k3s server, Grafana (11 dashboards), `openbb-api` (`:6900`), `kube-state-metrics` (`llm` ns), 9 OpenBB CronJobs (`openbb:v2`), host Kronos ONNX (`:8081`), `k3s-watchdog.sh` |
-| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v56`), `telegram-digest`, `telegram-alerts`, `marketview` (`v18`), floating ingestion (`data:v20` / `light:v3`) |
-| pi2 | Worker — CPU ingestion | Floating ingestion (`data:v20` / `light:v3`), `llm-redis` |
-| pi3 | Worker — backup + monitoring + ingestion | `pg-backup`, `alertmanager`, `llm-prometheus`, floating ingestion (`data:v20` / `light:v3`) |
-| TX2 | GPU/tainted + DB host | TimescaleDB, `sentiment-scorer`, `headline-ner`, `llm-gateway` (`llm` ns), `arm64` image builds |
+| minipc (k3s-cp) | Control plane (N100, 16 GB, amd64) | k3s server, Grafana (17 dashboards), `loki` (`3.1.0`, `llm` ns), `openbb-api` (`:6900`), `kube-state-metrics` (`llm` ns), 9 OpenBB jobs (`openbb:v3`), host Kronos ONNX (`:8081`), `k3s-watchdog.sh` |
+| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v58`), `telegram-digest`, `telegram-alerts`, `marketview` (`v19`, tailnet-exposed), floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
+| pi2 | Worker — CPU ingestion | Floating ingestion (`data:v22` / `light:v5` / `rust:v3`), `llm-redis` |
+| pi3 | Worker — backup + alerting + ingestion | `pg-backup`, `alertmanager`, floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
+| TX2 | GPU/tainted + DB host | TimescaleDB (`pg_stat_statements`), `sentiment-scorer`, `headline-ner`, `llm-gateway` (`llm` ns), `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`, `llm` ns), `arm64` image builds |
 | pi0 | DNS + out-of-cluster watcher (outside k8s) | Pi-hole + unbound + `nodewatch.sh` |
 | Admin | Management | kubectl, ops-tools, OpenBB Terminal, `market-analyst`, `amd64` builds |
+
+`llm-node-exporter` and `fluent-bit` (`3.1.9`) run as DaemonSets on all 5 k3s nodes (`llm` ns).
 
 ---
 
@@ -362,19 +364,23 @@ flowchart LR
     STORE -. "restore source if containerd store is lost<br/>(incident 2026-10-18 — never prune-all)" .- TX2
 ```
 
-**Live images (verified 2026-12-25):**
+**Live images (verified 2026-12-26):**
 
 | Image | Node(s) | Used by |
 |-------|---------|---------|
-| `local/marketdata-light:v3` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health (v7), fiidii-fetcher, ml7b-per-symbol, research-watcher, fdi-watch |
-| `local/marketdata-data:v20` | pi1/pi2/pi3 (+ tarball on TX2) | 21 floating arm64 CronJobs (stock-prices, nse-fetcher, yfinance-fetcher, rates-fetcher incl. ECB/BoE/BoJ, screener chain, fundamentals, metrics, report, valuation, prediction-tracker, ta-compute, ml1/ml3) |
-| `local/marketdata-openbb:v2` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) + `openbb-api` Deployment (`:6900`) |
-| `local/marketdata-ml:v2` | TX2 | sentiment-scorer (GPU taint path) |
+| `local/marketdata-light:v5` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health (v7), fiidii-fetcher, ml7b-per-symbol, research-watcher, fdi-watch |
+| `local/marketdata-data:v22` | pi1/pi2/pi3 (+ tarball on TX2) | 17 floating arm64 jobs (stock-prices, nse-fetcher, yfinance-fetcher, rates-fetcher incl. ECB/BoE/BoJ, fx-fetcher, yields-fetcher, intraday-fetcher, universe-refresh, membership-history, earnings-calendar, accuracy-check, fundamentals, nse-fundamentals, stock-report, stock-valuation, ml1-anomalies, classifier-loop) |
+| `local/marketdata-rust:v3` | pi1/pi2/pi3 (+ tarball on TX2) | 5 heavy pure-DB Pi jobs (ADR 0034): `ta-compute`, `stock-metrics`, `stock-screener`, `prediction-tracker`, `ml3-volatility` |
+| `local/marketdata-openbb:v3` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK jobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) + `openbb-api` Deployment (`:6900`) |
+| `local/marketdata-ml:v3` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
-| `local/marketview:v18` | pi1 | marketview web app (`/ideas` + Kronos overlay) |
-| `local/telegram-digest:v56` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`openbb-api`-backed `/openbb` + live-bar `/kronos`) |
-| `timescale/timescaledb:2.30.1-pg16` | TX2 | TimescaleDB StatefulSet |
-| `grafana/grafana:12.2.0` | minipc | Grafana (11 provisioned dashboards) |
+| `local/marketview:v19` | pi1 | marketview web app (tailnet-exposed; `/ideas` + Kronos overlay) |
+| `local/telegram-digest:v58` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`openbb-api`-backed `/openbb` + live-bar `/kronos`) |
+| `timescale/timescaledb:2.30.1-pg16` | TX2 + pi3 | TimescaleDB StatefulSet (TX2), `pg-backup` (pi3) |
+| `grafana/grafana:12.2.0` | minipc | Grafana (17 provisioned dashboards) |
+| `prom/prometheus:v2.53.0` | TX2 (`llm` ns) | `llm-prometheus` (persistent `/mnt/tx2-ssd/prometheus-data`) |
+| `grafana/loki:3.1.0` | minipc (`llm` ns) | `loki` centralized log store |
+| `fluent/fluent-bit:3.1.9` | all 5 k3s nodes (`llm` ns) | `fluent-bit` DaemonSet log shipper |
 | `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.13.0` | minipc (`llm` ns) | Cluster/pod/PVC metrics for ADR 0033 Prometheus alerts |
 
 All images: `imagePullPolicy: Never` → a missing tarball is immediately visible, never a slow mysterious pull.

@@ -43,15 +43,17 @@ metrics 02:00 → screener 02:15 → report 02:30 → digest 08:00 IST (pi1) ·
 intraday hourly :10 (FX + gold/silver/oil/DXY) · universe Sun 09:00 ·
 fundamentals Sat 06:00 · FDI watch monthly (1st, 09:00)
 ▼
-TimescaleDB 2.30.1-pg16 (StatefulSet ×1 on TX2, sda4 SSD)
+TimescaleDB 2.30.1-pg16 (StatefulSet ×1 on TX2, sda4 SSD, schema keys through 34, pg_stat_statements)
 index_prices · fx_rates · commodity_prices · bond_yields · interest_rates
 capital_flows · news_sentiment · technical_indicators · raw_headlines (staging)
 headline_entities · headline_events · screener layer (§5.7)
-├──▶ Grafana v12 (Deployment ×1 on minipc, tailnet-only, 11 provisioned dashboards
-│     + alert rules → Telegram, ADR 0009)
-├──▶ marketview (Deployment ×1 on pi1, FastAPI explorer + Kronos overlay, ADR 0027)
+├──▶ Grafana v12 (Deployment ×1 on minipc, tailnet-only, 17 provisioned dashboards
+│     [TimescaleDB + Prometheus + Loki] + 8 alert rules → Telegram, ADR 0009)
+├──▶ Observability: llm-prometheus (tx2, persistent SSD), Loki (minipc, 3.1.0),
+│     Fluent Bit DaemonSet (5/5), Alertmanager (pi3)
+├──▶ marketview (Deployment ×1 on pi1, v19, tailnet-exposed, FastAPI explorer + Kronos overlay, ADR 0027)
 ├──▶ pg-backup (daily pg_dump to pi3 SSD — second copy, independent hardware)
-└──▶ Telegram bot (pi1): morning digest + two-way commands + /openbb + /kronos (ADR 0009/0012)
+└──▶ Telegram bot (pi1, v58): morning digest + two-way commands + /openbb + /kronos (ADR 0009/0012)
 ```
 
 **Design rules that hold the system together:**
