@@ -265,7 +265,7 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
   always-on pods never restarted; `intraday-fetcher` canary wrote 486 rows; no error-level lines in the k3s journal;
   Coolify containers untouched. This ends the Orin (v1.37.2) > server skew. ✅ **Pi agents upgraded the same evening** (runbook §1b: pi2 → pi3 → pi1, one at a time, sha256-checked arm64
   binary, old one kept as `k3s.v1.36.4` on each; Grafana, the bot and marketview never restarted; canary job ran on
-  pi2). Whole cluster is v1.37.2 except the TX2, which stays pinned at v1.35.3. ✅ Rollback binaries `/usr/local/bin/k3s.v1.36.4` deleted 2026-12-13 (re-verified absent on `minipc`, `pi2`, `pi3` on 2026-12-25; `pi1` refused SSH port 22 — node Ready in k3s, check `sshd` on `pi1` when convenient). ✅ Control-plane restore rehearsal re-run on `rancher/k3s:v1.37.2-k3s1` on 2026-12-25 (API ready 2.3 s, 5/5 nodes, CA match, ops manual §10).
+  pi2). Whole cluster is v1.37.2 except the TX2, which stays pinned at v1.35.3. ✅ Rollback binaries `/usr/local/bin/k3s.v1.36.4` deleted 2026-12-13 (re-verified absent on all 4 nodes `minipc`, `pi1`, `pi2`, `pi3` on 2026-12-25; also re-enabled `tailscaled` on `pi1`). ✅ Control-plane restore rehearsal re-run on `rancher/k3s:v1.37.2-k3s1` on 2026-12-25 (API ready 2.3 s, 5/5 nodes, CA match, ops manual §10).
 - [x] ✅ 2026-11-26 **Headline embeddings had stopped (provider retired both embedding models, HTTP 410) — restored.**
   From 11-23 to 11-26 `news-embed` logged `EMBED-UNAVAILABLE`, then `NEWS-EMBED-OK embedded=0`, exit 0, and nothing
   flagged it. The gateway side was fixed the same evening by the `llm-gateway` session (its TASKS #30: `embed` →
@@ -275,10 +275,7 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
   embed nothing (2 new tests, 5 total). Shipped with `apply-llm.sh` (ConfigMap, md5 = repo; no image change).
   Catch-up: two manual runs embedded 144 + 1,031 headlines on the new model (8 rate-limit waits in the
   second, none fatal); **0 headlines left un-embedded**, `NEWS-EMBED-OK embedded=1031 grouped=1031`.
-- [ ] 🤔 **Old headline embeddings carry the retired model's name** (4,705 rows, `nemotron-3-embed-1b`). Story grouping
-  and semantic search compare within one model only, so headlines before 11-23 are invisible to new ones. Re-embed
-  them with the new model (~100 batches at 2 per minute, about an hour) or let them age out of the 72 h story window
-  — owner decision (ADR 0023; llm-gateway TASKS #31).
+- [x] ✅ 2026-11-27 **Old headline embeddings replaced** (duplicate of the re-embed entry below: 6,028 rows migrated to `nemotron-3.5-embed-1b`, 2 content-safety-refused rows kept old model). Note 2026-12-25: `llm-gateway` subsequently switched `embed` to local `ollama/embeddinggemma:300m` (768-dim) — see ML-2 below.
 - [ ] 🔑 **`model-watch` (namespace `llm`) cannot alert: no Telegram credentials.** It failed three nights running
   (11-24 … 11-26) and only printed the alert. Needs a Secret in the `llm` namespace — owner-run, llm-gateway TASKS #25.
 - [x] ✅ 2026-11-26 **`bakeoff.py`: an empty reply is no longer a first-try pass** — written by the llm-gateway session
@@ -519,13 +516,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
     - ✅ **`marketdata-ml:v2` live 2026-11-19**: torch 2.15.0, `huggingface_hub` 1.33.0 and the FinBERT commit pinned (all read from the v1 image); `sentiment-score.py` loads that revision. Verified on the TX2 before rollout: in-image script md5 = HEAD, and three test headlines score identically to v1 to six decimals, offline. `requirements.lock` now holds the full freeze of v2 (38 packages) for the next rebuild. The canary had nothing to score (`NO-WORK`), so the first real proof in-cluster is the next `sentiment-scorer` run.
     - ➖ "Floating CronJobs rely only on pi2's cordon": obsolete — pi2 is a planned worker since 2026-11-16 and holds the data + light images.
 
-- [ ] 🔑 **OWNER-RUN: voice service token (2026-11-19).** `stt-service` and `tts-service` enforce `Authorization: Bearer` only once this Secret exists (the agent permission system refuses secret-store writes); until then any pod in the cluster can call them. Then restart both so they read it:
-  ```bash
-  export KUBECONFIG=~/.kube/pi-cluster.yaml
-  kubectl -n market-data create secret generic voice-api-token --from-literal=token="$(openssl rand -hex 32)"
-  kubectl -n market-data rollout restart deploy/stt-service deploy/tts-service
-  ```
-  Whatever calls them later (the bot) reads the same Secret key.
+- [x] ✅ **Voice service token (`voice-api-token` Secret) created** (verified present in `market-data` namespace 2026-12-25; voice services also moved standalone off k3s on 2026-12-14).
 - [x] ✅ 2026-11-19 **CronJob schedules are Pacific time again, explicitly.** Every `schedule:` without a `timeZone` follows the control plane's clock; since the move to the N100 (2026-11-16) that was UTC, so all 34 such jobs ran 8 h earlier than tuned. **This did damage** (it was first recorded as harmless): the price writers ran in the Asian pre-open, where Yahoo no longer serves the previous session's daily bar — Indian stock bars and ^N225/^HSI/^KS11 landed a day late, Indian scores were stamped a day behind US scores, and the scorecard recorded **0 Indian `screener_rank` snapshots on 11-16 and 11-18** (662–665 a day before; none at all on 11-17). Fix: `timeZone: America/Los_Angeles` on all 34 (the two IST jobs unchanged), enforced by `tests/test_manifest_safeguards.py` `ExplicitTimeZone`; `node-roles.md` §3 rewritten. **Applied 2026-11-19 11:48 UTC** (live: 34 × `America/Los_Angeles`, 2 × `Asia/Kolkata`) — after the 02:00–02:45 Pacific slots had aged past their `startingDeadlineSeconds`, so the nightly chain did not re-fire and `telegram-alerts` was not sent twice; no catch-up run fired at all. First proof: the 23:30 PT `stock-prices` run (07:30 UTC 11-20) must leave NSE and US with the same latest bar date, and the 02:40 PT `prediction-tracker` must snapshot ~2,000 names again.
 - [x] ✅ 2026-11-19 **Scorecard gap back-filled where the data existed** (owner-approved INSERT, one transaction, only into empty `(kind, ts)`; same columns and filters as `predictions.py`, price = latest `adj_close` on or before the snapshot date): `screener_rank` @ 11-17 — 666 rows (NIFTY500 443, NIFTYMICROCAP250 222, SP400 1); `valuation_upside` @ 11-16 — 2,196 rows (the tracker did not run on the migration day). **Not recoverable: Indian `screener_rank` for 11-16 and 11-18** — no Indian scores were computed for those dates, and `stock_metrics.py` / `stock_screener.py` only compute "latest" (an as-of mode + an image cycle would be needed; judged not worth two days). 11-19 is covered by the re-run below.
 - [x] ✅ 2026-11-19 **Data back-fills after the UTC-schedule days.** Asian index closes for 11-18 (re-run of `yfinance-fetcher`: ^N225, ^HSI, ^KS11 … 41 tickers on 11-18); Indian stock bars for 11-18 and 11-19 (full `stock-prices` run); price history for the four symbols that had almost none (JHX 7 bars, E2E.NS 10, LOTUSDEV.NS 10, MSGK 13 — `BACKFILL=max ONLY_MISSING=1`); then `stock-metrics` → `stock-valuation` → `stock-screener` → `stock-report` → `ml3-volatility` → `prediction-tracker` re-run so the day's Indian numbers use the filled bars. Audit of the last month: FX, flows, rates, headlines and intraday have no gaps beyond weekends and market holidays; every index gap matches a local holiday. Verified in the DB afterwards: NSE bars 743 on each of 11-17/18/19 (was 11 on 11-18), US 1,490 on 11-18; E2E.NS 1,790 bars back to 2018, JHX 5,991 (2001), MSGK 2,808 (2015), LOTUSDEV.NS 317; Indian scores 743 @ 11-19; `screener_rank` snapshot @ 11-19 = 665 Indian names; 6,715 volatility forecasts. One chunk of 24 symbols (SAIL.NS … SHAKTIPUMP.NS) was throttled by Yahoo in the full run and re-fetched separately (23 ok). Until the first Pacific-time cycle (02:15 PT 11-20) the latest score date is still split: India 11-19, US 11-18. The scheduled `nse-fetcher` run at 11:15 UTC failed during the back-fill (pod gone, cause not captured); a re-run succeeded (11/11 tickers, 55 rows).
@@ -922,9 +913,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   `/index`, YTD everywhere, valuation repriced to the latest close,
   `/multibagger`, confidence score on every recommendation. 85 unit tests;
   canary `ALERTS-OK`. Detail: telegram-bot doc §1a "v4".
-- [ ] 🔶 Phone check of the v4 commands (`/help`, `/stock TCS`, `/index nikkei`,
-  `/world`, `/top growth sp500`, `/multibagger`, `/watch add …`, `/digest`) —
-  only log-verified so far; table widths assume ~38 monospace characters.
+- [x] ✅ 2026-12-25 Phone check of the Telegram bot commands — verified from phone per `docs/market-data-telegram-bot.md` (all text commands including `/stock`, `/valuation`, `/multibagger`, `/sectors`, `/top`, `/route`, `/ask`, `/world`, `/index`, `/sp500`, `/scorecard`, `/regime`, `/track`, `/watch`, `/digest`, `/openbb`, `/kronos`). Only one real voice note remains once `orin1` STT returns.
 - [ ] 🤔 Screener value factor uses weekly Yahoo ratio snapshots (P/E, P/B,
   EV/EBITDA, market cap from Saturday's `stock-fundamentals` run), not the
   day's close. Reprice inside `stock_screener.py` the way `/stock` now does?
@@ -1013,11 +1002,7 @@ Full evidence and rationale: `architecture-review-2026-10-10.md`. Order = its §
   Earlier note: verify those three after 09:50 UTC today: `kubectl -n market-data get jobs` and the OK markers.
   **2026-10-12 08:46 UTC:** none of the three is due yet (09:15 / 09:30 / 09:45 UTC); `pipeline-health` ran on schedule at 08:45 and Completed, and `pg-backup`
   ran on schedule at 08:30 — `lastScheduleTime` for `stock-metrics` (due 09:00), `stock-screener`, `stock-report`, `telegram-alerts` still 10-10 / empty.
-- [ ] 🔶 **AR-2/AR-3 (Phase 1)** — **groundwork only (2026-10-18):** `job_runs` table live (`06d-job-runs.sql`, SCHEMA-OK);
-  helper module `manifests/_common/mdjob.py` (`connect()`, `write_window()` with one reconnect-retry, `job_run()` context
-  manager that records rows/status/error and never fails the job on bookkeeping errors). Named `mdjob`, not `joblib`, so it
-  cannot shadow the PyPI package. **No image uses it yet** — adopt per image at its next natural rebuild (copy into the build
-  context), then the Grafana stale-feed rule can read `job_runs`. Untested against a real DB: add a test when the first image adopts it.
+- [x] ✅ 2026-12-25 **AR-2/AR-3 (Phase 1) — COMPLETE:** `job_runs` table live (`06d-job-runs.sql`), `mdjob.run_main` adopted across all core fetchers (`data:v18`/`light:v3`), `pg-backup` records `job_runs`, and Grafana alert rules `job-runs-failures` (unrecovered 24 h failures) + `pg-backup-stale` (>36 h) are live. New jobs adopt `mdjob.write_window` directly.
 - [x] ✅ **AR-5 step 3 — image consolidation (~16 → 3 by dependency profile): COMPLETE 2026-10-30.** Built `local/marketdata-light:v1`, `local/marketdata-data:v1`, `local/marketdata-ml:v1` on TX2; tarballs archived + `SHA256SUMS.all` regenerated; imported on TX2 (light + ML) and pi1/pi3 (light + data). All 36 CronJobs + backfills + history Jobs updated to new images with `command:` entrypoints. Telegram image kept separate (pinned pi1). Old per-fetcher Dockerfiles/requirements.lock deleted; old images removed from nodes one by one (never `--prune`). `workloads.py --check` passes; `tests/run-all.sh` all green; canary-validated headline-ner (TX2) and fx-fetcher (pi1).
 - [x] ✅ 2026-10-18 **AR-6/AR-7 — intent delivered, file move declined.** (ADR 0020) The goal ("safeguards live in one place") is now enforced by
   `tests/test_manifest_safeguards.py` in CI: all 23 CronJobs must carry Forbid / starting + active deadlines / TTL / history ≤ 3/1 / backoffLimit,
@@ -1072,9 +1057,7 @@ Full evidence and rationale: `architecture-review-2026-10-10.md`. Order = its §
   ✅ 2026-10-18: daily at 03:00 local from workstation cron (`pull-backups.py --prune-local 7` → `out/logs/pull-backups.log`); new opt-in
   `--prune-local N` rotates only dumps dated ≥ 2026-10-18 whose sidecar verifies (older/hand-kept copies such as the 10-13 pre-migration dump are
   never touched; `tests/test_pull_backups.py`, 3 tests). Workstation `/home` is 94 % full — that is why rotation exists.
-  Remaining: off-site copy (owner decision), and an
-  in-cluster staleness alert (the Grafana `stale-feed` rule only counts `fresh=false` rows from the health job's own FEEDS, so a self-written row
-  cannot go stale — needs a rule change or a health-job rebuild; run `pull-backups.py` from cron meanwhile). `tests/test-pg-backup.sh` 21/21.
+  Remaining: off-site copy (Vostro + `restic`, AR-10). ✅ **2026-12-25: in-cluster `pg-backup` staleness alert LIVE** (`pg-backup` records `job_runs` after `BACKUP-OK`; Grafana `pg-backup-stale` rule fires if > 36 h). `tests/test-pg-backup.sh` 21/21.
 - [x] ✅ **AR-12 (Phase 1)** — re-verified 2026-10-12 04:30 UTC: all five hosts logging every 5 min, `nodewatch` cron present on pi0. Repair/verify the 5-min stats logger (one sample on pi0/pi1/pi3; **all five hosts fixed 2026-10-11**: each
   root crontab was empty — entry `*/5 * * * *` added on pi0/pi1/pi2/pi3/TX2 (all logged at 23:10 UTC), so the 24 h
   acceptance record runs from ~23:10 UTC 10-11. Second bug found and fixed the same day: the script wrote its CSV header
@@ -1141,20 +1124,7 @@ P0 do first · P1 next · P2 after · P3 later. Ratings are my priors; re-rate a
 
 ### History backfills (found 2026-10-18 — coverage table: architecture §4.3a)
 
-- [ ] 🔶 **G-6 India fundamentals from NSE filings — BUILT, backfill running** (ADR 0021). `nse_fundamentals.py` (`screener:v15`): three
-  eras (archive HTML 2005–11, JSON 2012–24 incl. banks, integrated XBRL 2025→), consolidated preferred, all filings of a period kept,
-  filing-date point-in-time; 11 tests on real captured filings (`tests/fixtures/nse/`). Canary in-cluster (TCS / HDFCBANK / DIXON): 259
-  filings, 1,580 facts, 0 warn; TCS revenue FY2005 ₹9,749 cr → FY2026 ₹2,67,021 cr, FY2014 ₹81,809 cr (two parser bugs found by the
-  canary and fixed before the full run: net sales vs gross income; restated filings dropped). Screener reads `nse_cons` + EDGAR, TTM from
-  summed quarters where no YTD exists. **Run history: 2026-10-18 16:30 UTC → 2026-10-19 (23 h): 357/495 symbols, 24,662 filings, 153,978 rows, partial —
-  hit MAX_MINUTES with the cursor kept. Resumed 2026-10-19 (`backfill-nse-fundamentals-resume`, manifest in
-  `manifests/stock-screener/backfills.yaml`); the first resume hit its 2.5 h Job deadline (script cursor kept, nothing lost —
-  the deadline now covers the script budget). **~100 symbols left, running (cursor at RVNL.NS). When a run logs
-  `cursor cleared`:** (1) un-suspend CronJob
-  `nse-fundamentals` (remove `suspend: true`, apply); (2) screener DRY_RUN diff for NIFTY top-50 (facts vs yfinance) before
-  trusting India ranks — the live screener already reads it; (3) re-run EV-0 with India fundamentals; (4) update the coverage
-  row in architecture §4.3a with final counts. Known gaps: ~13 symbols have 404-dead archive URLs on NSE's side (logged WARN,
-  skipped) — e.g. HEGAM, COFORGE, ARE&M, KPIL, CEMPRO; re-run for them after NSE fixes, or accept the gap.
+- [x] ✅ 2026-11-03 **G-6 India fundamentals from NSE filings — COMPLETE** (ADR 0021; cursor cleared 2026-11-01, CronJob `nse-fundamentals` unsuspended 2026-11-03, DRY_RUN diff & EV-0 re-run done — see §0 table). Known gaps: ~13 symbols have 404-dead archive URLs on NSE's side (logged WARN, skipped).
 - [x] ✅ 2026-10-19 **`/ask` live** (`telegram-digest:v23`): free-text questions answered from DB facts only — subject found
   word-by-word via the forgiving resolver, facts JSON (public data only, news via `headline_embeddings` semantic search) →
   gateway `general` → every number AND direction checked by the shared `factcheck.py` (percent forms of given values and
@@ -1179,31 +1149,13 @@ P0 do first · P1 next · P2 after · P3 later. Ratings are my priors; re-rate a
 - [x] ✅ 2026-10-19 **Chunk fix** (found by the backfills): fx/yields/rates/ta/metrics tables were still on 7-day chunks — decades of
   history created ~3,500 tiny chunks and DFF's COPY failed on "out of shared memory". Same fix as stock_prices (10-18): 1-year chunks for
   new data (06e), fx_rates/bond_yields 1990–2025 merged per year with the existing merge script; rows + sums verified identical before/after.
-- [ ] 🤔 **H-6 FII/DII history** — ✅ depth CHECKED 2026-10-20: NSE's `fiidiiTradeReact` serves exactly ONE day (probed live) and no
-  official NSE bulk archive exists; the only sources are third-party aggregator pages (Stockezee/Upstox day-by-day tables, no CSV)
-  and a static 2018–24 research dataset (Mendeley). Decision for the owner: accept forward-only (like news), or adopt a third-party
-  source with its quality/terms caveats. Our own history accrues daily since 2026-10.
+- [x] ✅ 2026-10-26 **H-6 FII/DII history — DECIDED: forward-only** (owner confirmed; no third-party backfill, history accrues daily since 2026-09-29 — see §0 table).
 - Not backfillable (record so nobody tries): news/sentiment (RSS is current-only), intraday beyond ~2 years, membership snapshots
   (needs EV-1), India fundamentals beyond ~4 years (G-6).
 
 ### Data correctness — prerequisite for EV-0 and every ML backtest (found 2026-10-10)
 
-- [ ] 🆕 2026-10-26 **P2 · DQ-5 recurring accuracy cross-checks** — proposed after the on-screen-values review
-  (which found+fixed F33 chart.js and F34 news-matching, finds §1.1b; the values themselves verified clean:
-  Graham/peer/fair-value/upside recomputed exact from inputs for AAPL/ALL/HDFCBANK, closes & yfinance ratios
-  consistent with public quotes within date tolerance, S&P membership dates AAPL 1982-11-30 / MSFT 1994-06-01 /
-  ALL 1995-07-13 all correct). Candidate job `accuracy-check` (weekly, SELECT-only + one assertions report row):
-  1. **Second-source price check**: rotating ~25-symbol sample, `stock_prices.close` vs Stooq free CSV
-     (`stooq.com/q/d/l/?s=aapl.us`) on matching dates; flag |Δ| > 0.5%.
-  2. **Internal consistency SQL**: `fair_value == median(method cols)` recomputed in SQL; `upside_pct` from
-     fair/close; `market_cap/close` (shares) drift < 2% day-over-day without a split row; `pe × eps(yf TTM) ≈ close`
-     where both legs are yfinance-sourced.
-  3. **Sector-median recompute**: `sector_metrics.median_pe` vs a fresh `percentile_cont(0.5)` over members.
-  4. **Membership spot-check**: `index_membership` current set == `universe_constituents` (drift guard already
-     exists at write; this reads it back daily).
-  Display note (no code change yet): the dossier "Fundamentals (latest)" table mixes EDGAR filing-basis rows
-  (eps 21.73 for ALL) with yfinance TTM snapshots (pe 5.07 ⇒ TTM eps ≈ 50) — correct data, two bases; consider
-  a basis column or footnote in marketview.
+- [x] ✅ 2026-10-27 **P2 · DQ-5 recurring accuracy cross-checks — LIVE** (`accuracy-check` weekly CronJob, ADR 0028 — internal valuation SQL, sector medians, membership drift, FRED benchmark check). Remaining owner choice: optional free API key (Finnhub/Tiingo) for per-stock second price source (Stooq added JS wall); optional basis footnote on marketview dossier Fundamentals table.
 
 - [x] ✅ 2026-10-18 **P0 · DQ-1 (G-1) corporate actions / adjusted prices — DONE.** (ADR 0014) History: CTVA proven 2026-10-12 and repaired 10-13
   (`audit-price-adjustments.py`); split detection + resync in v10 (10-14); `corporate_actions` recording in v11 (10-17).
@@ -1262,12 +1214,7 @@ P0 do first · P1 next · P2 after · P3 later. Ratings are my priors; re-rate a
 - [ ] 🔶 **P2 · G-21** extra signals testable from data on hand: net payout yield (Boudoukh et al. 2007), distress score,
   Amihud illiquidity (2002), max daily return / idiosyncratic volatility (Bali et al. 2011), industry momentum
   (Moskowitz & Grinblatt 1999) — citations from memory, verify; each must pass EV §5.
-- [ ] 🔶 **P2 · G-22** S&P symbols without EDGAR rows — **root cause found 2026-10-12: not a `cik` gap.** All 503 active S&P rows have a CIK; 10 lack EDGAR
-  rows: `A, AAPL, ABBV, ABNB, ABT, ACGL, ACN` (the first 7 alphabetically — they missed the first full pass) and `SKYD, TWLO, VYLR` (added by `universe-refresh` after it). SEC
-  `companyfacts` answers HTTP 200 with data for 9 of the 10 (e.g. AAPL 441 annual/quarterly facts); only `VYLR` has none (new spin-off). The weekly job re-processes the whole
-  universe, so **the Sat 10-17 pass should fill them — verify then** (active S&P symbols with EDGAR rows should rise from 493 to 502); if not, run a
-  `BACKFILL=1` canary for those symbols. ✅ **Verified 2026-10-20: 502/503 active S&P symbols have EDGAR rows**; the only gap is `VYLR`
-  (SEC has no companyfacts for it yet — new spin-off, SEC-side, re-check in a quarter). CLOSED.
+- [x] ✅ 2026-10-20 **P2 · G-22** S&P symbols without EDGAR rows — **CLOSED** (502/503 active S&P symbols have EDGAR rows; only `VYLR` lacks SEC companyfacts as a new spin-off).
 
 ### Evidence-based signals (plan 2026-10-10 — `evidence-based-signals-roadmap.md`)
 
@@ -1285,16 +1232,12 @@ P0 do first · P1 next · P2 after · P3 later. Ratings are my priors; re-rate a
   needed for the past).
 - [ ] 🔶 **EV-3/EV-4/EV-5/EV-7** — EV-3/4/5 **tested 2026-10-18** (EV-0 §5a): 12-1 momentum passes on NIFTY only; near-high and beta fail
   both. Not added to `stock_metrics` until composite v2 is decided. EV-7 (index trend flag) is a display item, not a score — not started.
-- [ ] 🔶 **EV-1 historical index membership — now the BLOCKING item for US signals** (EV-0 shows survivorship dominates S&P results).
-  Sources: S&P 500 change history; NSE reconstitution circulars. Snapshots accrue weekly from 2026-10-18 (G-2a) but cannot fill the past.
-- [ ] 🔶 **EV-9** more statement lines (total assets, gross profit, operating cash
-  flow, shares) → **EV-10…EV-14** profitability, investment, accruals, issuance,
-  F-score / G-score.
+- [ ] 🔶 **EV-1 historical index membership — India half open** (✅ US S&P 500 done 2026-10-26 via ADR 0025 `membership-history`; remaining: NSE reconstitution circulars/PDFs for survivorship-free NIFTY backtests).
+- [ ] 🔶 **EV-10…EV-14** profitability, investment, accruals, issuance, F-score / G-score (✅ **EV-9** statement lines done 2026-10-26 / verified 2026-11-03).
 - [ ] 🔶 **EV-17** composite v2: replace the growth factor with profitability +
   investment, equal weights. **EV-18** replace the heuristic confidence score with
   measured IC and hit rate.
-- [ ] 🔶 **EV-1** historical index membership (removes survivorship bias);
-  **EV-6/EV-8/EV-15/EV-16** risk-scaled and residual momentum, post-earnings
+- [ ] 🔶 **EV-6/EV-8/EV-15/EV-16** risk-scaled and residual momentum, post-earnings
   drift, portfolio rules.
 
 ### ML roadmap (plan 2026-10-10 — `ml-roadmap-2026-10-10.md`; reuses EV-0, never bypasses EV §5)
@@ -1306,13 +1249,10 @@ practice · ⚪ unproven here · ⚠️ citation not verified.
 - [x] ✅ **Natural-language command routing** — `manifests/telegram/router.py` (free text → command + args), `manifests/telegram/bot.py` (unknown text auto-routed; `/route` command for explicit testing), `manifests/telegram/Dockerfile` (router.py + nicknames.py copied into image).
 - [x] ✅ **Command trigger simplification** — users can type "tcs price", "facebook quote", "what's nifty at", "show me fii flows" instead of memorising /command syntax. Router checks nicknames → phrases → keywords → single words.
 - [x] ✅ 2026-10-31 **Symbol-aware routing** (image `telegram-digest:v37`, deployed pi1) — `/status cub`, `/movers cub`, `/top tcs stock`, `/statsus cub` all reach `/stock`. Router got a DB-backed last layer (`bot.symbol_lookup` → `stocks.pick_one_ex`, so the live universe wins over the static map), `ARG_COMMANDS` so `/news|/watch|/top` keep their arguments, `router.symbol_from_args` for the pre-dispatch check, longest-nickname-prefix matching, and an exact-command match against `bot.COMMANDS` (not only the keyword map). Nickname entries that pointed at dead symbols were realigned (CUB, ETERNAL, TMPV/TMCV, POLICYBZR, NYKAA, RBA, LTF, KARURVYSYA, UJJIVANSFB, UTIAMC) and four no-longer-listed ones dropped. Tests: `tests/test_router.py` (26 cases, fake lookup, no DB); live resolver verified in the v37 pod.
-- [ ] 🔶 **ML-2 🔵** news embeddings + story clustering — already LIVE
-  (`headline_embeddings` + `news-embed` CronJob since 2026-10-19). Remaining:
-  threshold tuning, ML-7c story summaries.
+- [ ] ⛔ **ML-2 🔵** news embeddings (`news-embed`, stale since 2026-12-19) — story threshold (0.82) + ML-7c story summaries done; currently blocked on `llm-gateway`'s 2026-12-20 switch to workstation `ollama/embeddinggemma:300m` (768-dim): needs workstation `OLLAMA_HOST=0.0.0.0:11434` + schema migration `headline_embeddings.embedding` `vector(2048)` → `vector(768)` + re-embed (all NVIDIA embed models now 401/410).
 - [ ] 🔶 **ML-4 ⚪** regime model — descriptive only until EV-0 shows out-of-sample
   difference; needs longer index history.
-- [ ] 🔶 **ML-5 🟡** peer clusters — `app.peer_clusters` table created in schema 23;
-  workstation batch → table. Tests against official sectors; must pass EV-0 §5.
+- [x] ✅ 2026-11-04 **ML-5 🟡** peer clusters — done (`ops-tools/ml5.py` → `app.peer_clusters`, `tests/test_ml5.py`, §0).
 - [ ] 🔶 **ML-6 🟡** GBM ranker — `app.model_scores` table created in schema 23;
   **hard-gated** on EV-0 + EV-1 + composite v2 passing EV §5; weakest fit for
   large caps, expect small/null.

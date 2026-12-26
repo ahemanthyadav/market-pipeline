@@ -1393,7 +1393,7 @@ old/new rows never compare — re-embed a day with the job if search looks thin.
    ^CNXAUTO / ^CNXFMCG / NIFTYAUTO.NS / NIFTYFMCG.NS all confirmed dead on
    Yahoo (current-quote ghost only, no history) — NSE direct (session-cookie
    API, like fiidii-fetcher) or jugaad-data are the only remaining avenues.
-3. ~~Grafana alert rules not configured~~ ✅ 5 rules live (re-tuned **2026-12-25**): stale feed, VIX > 30, FII < −8000 Rs cr (raised from −5000 using 58 trading days), 7-day sentiment < −0.07 (lowered from −0.15 using 68 post-10-12 rolling days), and ML-1 anomaly spike (OS-2), all routed to the Telegram contact point (telegram-bot doc §3.3).
+3. ~~Grafana alert rules not configured~~ ✅ 7 rules live (updated **2026-12-25**): stale feed, VIX > 30, FII < −8000 Rs cr (raised from −5000 using 58 trading days), 7-day sentiment < −0.07 (lowered from −0.15 using 68 post-10-12 rolling days), ML-1 anomaly spike (OS-2), unrecovered `job_runs` failures (24 h, AR-2), and `pg-backup` staleness (>36 h, AR-11), all routed to the Telegram contact point (telegram-bot doc §3.3).
 4. ~~TX2 LAN IP still DHCP~~ ✅ resolved 2026-10-03: router DHCP reservation
    (user-confirmed); host stays DHCP client by design.
 5. news_sentiment / raw_headlines have NO unique constraints yet (INSERT-only

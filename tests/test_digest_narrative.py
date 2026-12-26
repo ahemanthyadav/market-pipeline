@@ -12,7 +12,9 @@ from pathlib import Path
 pg = types.ModuleType("psycopg")
 pg.Error = type("Error", (Exception,), {})
 sys.modules["psycopg"] = pg
-sys.modules.setdefault("requests", types.ModuleType("requests"))
+req_mod = sys.modules.setdefault("requests", types.ModuleType("requests"))
+if not hasattr(req_mod, "RequestException"):
+    req_mod.RequestException = type("RequestException", (Exception,), {})
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "manifests" / "telegram"))
 import digest  # noqa: E402
 
@@ -81,6 +83,71 @@ class FactsBlock(unittest.TestCase):
     def test_no_facts_no_block_and_no_legend_without_a_gauge(self):
         self.assertEqual(digest.facts_block([], None, []), [])
         self.assertEqual(len(digest.facts_block(self.ROWS[0], None, [])), 1)
+
+
+class SendRetry(unittest.TestCase):
+    """Regression (2026-12-25): 5-min api.telegram.org blip dropped digest; retry transient errors."""
+
+    def setUp(self):
+        os.environ["TELEGRAM_BOT_TOKEN"] = "tok"
+        os.environ["TELEGRAM_CHAT_ID"] = "12345"
+        self._orig_post = getattr(digest.requests, "post", None)
+
+    def tearDown(self):
+        os.environ.pop("TELEGRAM_BOT_TOKEN", None)
+        os.environ.pop("TELEGRAM_CHAT_ID", None)
+        if self._orig_post is None:
+            if hasattr(digest.requests, "post"):
+                delattr(digest.requests, "post")
+        else:
+            digest.requests.post = self._orig_post
+
+    @staticmethod
+    def _resp(code, ok=True, text=""):
+        return types.SimpleNamespace(status_code=code, text=text, json=lambda: {"ok": ok})
+
+    def test_retries_on_network_error_then_succeeds(self):
+        calls, slept = [], []
+
+        def fake_post(url, json, timeout):
+            calls.append(1)
+            if len(calls) < 3:
+                raise digest.requests.RequestException("ConnectionError")
+            return self._resp(200, True)
+
+        digest.requests.post = fake_post
+        self.assertTrue(digest.send("hi", waits=(5, 15), sleep=slept.append))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(slept, [5, 15])
+
+    def test_retries_on_http_502_and_429(self):
+        resps = iter([self._resp(502, False, "bad gw"), self._resp(429, False, "rate"), self._resp(200, True)])
+        slept = []
+        digest.requests.post = lambda url, json, timeout: next(resps)
+        self.assertTrue(digest.send("hi", waits=(1, 2), sleep=slept.append))
+        self.assertEqual(slept, [1, 2])
+
+    def test_does_not_retry_http_403_blocked_user(self):
+        calls, slept = [], []
+
+        def fake_post(url, json, timeout):
+            calls.append(1)
+            return self._resp(403, False, "Forbidden: bot was blocked")
+
+        digest.requests.post = fake_post
+        self.assertFalse(digest.send("hi", waits=(5, 15), sleep=slept.append))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(slept, [])
+
+    def test_returns_false_after_exhausting_retries(self):
+        slept = []
+
+        def fake_post(url, json, timeout):
+            raise digest.requests.RequestException("ReadTimeout")
+
+        digest.requests.post = fake_post
+        self.assertFalse(digest.send("hi", waits=(2, 4), sleep=slept.append))
+        self.assertEqual(slept, [2, 4])
 
 
 if __name__ == "__main__":

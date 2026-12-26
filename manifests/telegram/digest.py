@@ -23,6 +23,7 @@ Exit 0 only when the Bot API accepts the message (CronJob failure signal).
 import html
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import psycopg
@@ -247,24 +248,34 @@ def build_message(chat_id=None):
     return stocks.trim_html("\n".join(lines), TELEGRAM_LIMIT)
 
 
-def send(text: str, chat=None) -> bool:
+def send(text: str, chat=None, waits=(5, 15), sleep=time.sleep) -> bool:
+    """Send one HTML message to Telegram, retrying transient network/5xx/429 errors.
+    Never retries 4xx client errors (e.g. 403 bot blocked by user, 400 bad HTML)."""
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat = str(chat or os.environ["TELEGRAM_CHAT_ID"])
-    try:
-        r = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat, "text": text, "parse_mode": "HTML"},
-            timeout=30,
-        )
-    except requests.RequestException as exc:
-        print(f"ERROR telegram send failed: {exc}", flush=True)
-        return False
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload = {"chat_id": chat, "text": text, "parse_mode": "HTML"}
+    attempts = len(waits) + 1
+    for attempt in range(attempts):
+        try:
+            r = requests.post(url, json=payload, timeout=30)
+        except requests.RequestException as exc:
+            print(f"ERROR telegram send failed (attempt {attempt + 1}/{attempts}): {exc}", flush=True)
+            if attempt < len(waits):
+                sleep(waits[attempt])
+                continue
+            return False
 
-    if r.status_code != 200 or not r.json().get("ok"):
+        if r.status_code == 200 and r.json().get("ok"):
+            print(f"digest sent to chat {chat[:3]}*** ({len(text)} chars)", flush=True)
+            return True
+
         print(f"ERROR telegram {r.status_code}: {r.text[:200]}", flush=True)
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < len(waits):
+            sleep(waits[attempt])
+            continue
         return False
-    print(f"digest sent to chat {chat[:3]}*** ({len(text)} chars)", flush=True)
-    return True
+    return False
 
 
 def main() -> int:

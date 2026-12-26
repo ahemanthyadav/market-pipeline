@@ -88,6 +88,12 @@ spec:
                   ls -lh /backups/
                   echo "BACKUP-OK $FILE size=$SIZE entries=$ENTRIES sha256=$HASH"
 
+                  # 2026-12-25: record backup outcome in job_runs for Grafana pg-backup-stale alert.
+                  # Best effort: never fails the backup (nor offline tests/test-pg-backup.sh).
+                  psql -h timescaledb -U postgres -d postgres -q -c \
+                    "INSERT INTO job_runs (job_name, started_at, ended_at, status, rows_written) VALUES ('pg-backup', now(), now(), 'ok', $ENTRIES);" \
+                    >/dev/null 2>&1 || echo "WARN: job_runs bookkeeping failed"
+
                   # 2026-10-19: the shared llm-gateway's own DB (keys, budgets, usage — ../llm-gateway).
                   # Best effort: never fails the market-data backup above. Keeps 7.
                   LFILE=litellm-$(date -u +%F).dump

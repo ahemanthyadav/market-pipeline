@@ -350,3 +350,116 @@ data:
               description: "ML-1 recorded {{ $values.B }} critical/warning data-quality anomalies in the last 24 hours. Review the Data Quality dashboard; runbook is ops manual §8."
             labels:
               severity: warning
+          # Unrecovered job_runs failures (2026-12-25): alerts when any CronJob
+          # logged status='fail' in the last 24h without a later status='ok' run.
+          - uid: job-runs-failures
+            title: Job failures (unrecovered 24h)
+            condition: B
+            for: 0m
+            noDataState: OK
+            execErrState: OK
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: timescaledb
+                model:
+                  datasource:
+                    type: postgres
+                    uid: timescaledb
+                  editorMode: code
+                  format: table
+                  rawQuery: true
+                  rawSql: "SELECT count(DISTINCT job_name) AS value FROM job_runs WHERE status = 'fail' AND started_at >= now() - interval '24 hours' AND job_name NOT IN (SELECT job_name FROM job_runs WHERE status = 'ok' AND started_at >= now() - interval '24 hours')"
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - B
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  intervalMs: 1000
+                  maxDataPoints: 43200
+                  refId: B
+                  type: threshold
+            annotations:
+              summary: "Unrecovered failed jobs (24h): {{ $values.B }}"
+              description: "One or more CronJobs recorded status='fail' in job_runs over the last 24h without a subsequent ok run. Query job_runs or check kubectl get jobs -n market-data."
+            labels:
+              severity: warning
+          # pg-backup staleness (2026-12-25, AR-11): fires when the latest ok
+          # pg-backup entry in job_runs is older than 36h (noDataState=OK until
+          # the first scheduled pg-backup writes its job_runs row).
+          - uid: pg-backup-stale
+            title: Backup stale (>36h)
+            condition: B
+            for: 0m
+            noDataState: OK
+            execErrState: OK
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: timescaledb
+                model:
+                  datasource:
+                    type: postgres
+                    uid: timescaledb
+                  editorMode: code
+                  format: table
+                  rawQuery: true
+                  rawSql: "SELECT EXTRACT(EPOCH FROM (now() - max(started_at))) / 3600 AS value FROM job_runs WHERE job_name = 'pg-backup' AND status = 'ok' HAVING count(*) > 0"
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 36
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - B
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  intervalMs: 1000
+                  maxDataPoints: 43200
+                  refId: B
+                  type: threshold
+            annotations:
+              summary: "pg-backup age: {{ $values.B }}h"
+              description: "Latest ok pg-backup row in job_runs is older than 36 hours. Check CronJob pg-backup on pi3 and /var/lib/market-data/backups/."
+            labels:
+              severity: warning
