@@ -43,7 +43,8 @@ data:
               {{- end }}
       - name: marketdata
         telegram_configs:
-          - bot_token_file: /etc/alertmanager/secrets/model-watch-alerts/bot-token
+          # Uses llm-gateway-alerts valid bot token (model-watch-alerts/bot-token holds a bot username, not a token, causing HTTP 404).
+          - bot_token_file: /etc/alertmanager/secrets/llm-gateway-alerts/bot-token
             chat_id: __TELEGRAM_CHAT_ID__
             parse_mode: HTML
             message: |-
