@@ -1,7 +1,7 @@
 # Backup & Restore Runbook
 
 > **Single source of truth for every backup in the cluster:** k3s control-plane datastore (`state.db`) and TimescaleDB (`pg_dump`).
-> **Last verified: 2026-11-26** (rewritten for the k3s-cp control plane; both restores rehearsed that day). Commands are copy-paste ready. No IP addresses — node names only (real values in gitignored `.hosts.env`).
+> **Last verified: 2026-12-26** (k3s v1.37.2 control-plane restore re-rehearsed 2026-12-25; OS-8 least-privilege backup role staged 2026-12-26). Commands are copy-paste ready. No IP addresses — node names only (real values in gitignored `.hosts.env`).
 > Secrets never enter tracked files or chat output; use `@@PW@@` token via `runcmd.py` / `putfile.py`.
 
 ## 1. Backup overview
@@ -83,12 +83,19 @@ Full TimescaleDB (`index_prices`, `fx_rates`, `bond_yields`, `interest_rates`, `
 
 ### How it runs
 CronJob `pg-backup` (01:30 America/Los_Angeles, pinned to pi3):
-- `pg_dump -h timescaledb -U postgres -d postgres -Fc` (custom format)
+- `pg_dump -h timescaledb -U "$DBUSER" -d postgres -Fc` (custom format; `DBUSER` comes from `PGUSER`, currently `postgres` until OS-8 owner cutover to `pg_backup_ro`)
 - Writes to pi3 USB SSD at `/var/lib/market-data/backups/` (hostPath)
 - Verifies before finalizing: size floor (half previous dump), `pg_restore -l` readable TOC, ≥100 entries, `index_prices` table data present
 - Atomic `mv` from `.tmp` to final name + `.sha256` sidecar
 - Keeps newest 7 readable dumps; empty/unreadable files handled specially
 - `litellm` dump as best-effort sidecar
+- Records `job_runs` outcome (`job='pg-backup'`, `status='ok'|'fail'`) for Grafana `pg-backup-stale` alerting
+
+### OS-8: Switching `pg-backup` to least-privilege `pg_backup_ro` (owner-run)
+`31-backup-role.sql` in `manifests/timescaledb/schema-configmap.yaml` creates `pg_backup_ro` (`NOLOGIN`, granted `pg_read_all_data`, `CONNECT`, and `INSERT` on `public.job_runs`). Restore stays `postgres` superuser. To cut over:
+1. Apply the updated schema ConfigMap and run a one-shot schema Job (`kubectl apply -f manifests/timescaledb/schema-configmap.yaml` + run `schema-job.yaml` under a fresh name, e.g. `schema-backup-role-31`).
+2. Generate a random password, `ALTER ROLE pg_backup_ro LOGIN PASSWORD ...` via stdin (never echo), and create Secret `pg-backup-ro` (`password` key) in namespace `market-data`.
+3. In `manifests/backup/cronjob.yaml`, change `PGUSER` from `postgres` to `pg_backup_ro` and point `PGPASSWORD`'s `secretKeyRef.name` to `pg-backup-ro`, apply, and canary one manual Job (`kubectl -n market-data create job --from=cronjob/pg-backup pg-backup-ro-canary`).
 
 ### Where copies live
 | Copy | Location | Retention | Purpose |
@@ -174,11 +181,11 @@ because the copy that used to be here went stale at the 2026-11-16 control-plane
 
 | Item | Status | Owner action |
 |---|---|---|
-| Control-plane restore rehearsal | ✅ Done 2026-11-26 (ops manual §9) | Repeat after a k3s minor upgrade |
+| Control-plane restore rehearsal | ✅ Done 2026-11-26 & re-rehearsed 2026-12-25 on v1.37.2 (2.3 s to `/readyz`, ops manual §10) | Repeat after a k3s minor upgrade |
 | Off-site backup copy | Open | No rclone/restic/aws/b2 on workstation; pick destination + encryption (AR-11) |
 | TX2-loss database restore (OS-7) | ✅ Rehearsed 2026-11-26 on the workstation (§3: 80 s, counts identical); client cut-over not rehearsed | Repeat after a TimescaleDB version change |
 | Workstation pulls unwatched | ✅ Fixed 2026-11-26 (stamps on pi0 + nodewatch) | — |
-| Backup role separation (OS-8) | Open | `pg-backup` still dumps as `postgres`; needs an owner-created Secret |
+| Backup role separation (OS-8) | Staged 2026-12-26 (`31-backup-role.sql` + `PGUSER`-parameterized `pg-backup`) | Owner applies schema Job, creates `pg-backup-ro` Secret, flips `PGUSER` (§3) |
 | Roles are not in the dump | Known | `pg_dump -Fc` carries no roles; they come back from the schema ConfigMap |
 
 ---

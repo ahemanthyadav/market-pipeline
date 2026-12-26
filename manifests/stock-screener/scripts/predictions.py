@@ -24,6 +24,7 @@ Scheduled after stock-screener (02:15) and stock-valuation (02:10).
 """
 from datetime import datetime, timedelta, timezone
 
+import entry_signal
 from mdjob import connect, job_run
 
 HORIZONS = (30, 91, 182)
@@ -50,6 +51,45 @@ SNAP_VAL_SQL = """
         SELECT adj_close FROM stock_prices
         WHERE symbol = v.symbol AND ts >= v.ts - interval '10 days' AND ts <= v.ts
         ORDER BY ts DESC LIMIT 1) p ON TRUE
+    WHERE v.ts = %s AND v.fair_value IS NOT NULL
+"""
+
+# Phase 2 (/ideas scorecard tracking): inputs for entry_signal.score_universe()
+# at valuation run date %s; every hypertable scan is bounded relative to %s (rule 9).
+SNAP_ENTRY_SQL = """
+    SELECT c.symbol, v.universe, coalesce(c.sector, '_default'),
+           coalesce(p.close, v.close), p.adj_close, v.fair_value, v.methods,
+           s.value_score, s.quality_score, s.momentum_score, s.eligible,
+           m.piotroski_f_score, m.piotroski_f_tested, m.altman_zone, m.operating_accruals,
+           d.sma200, d.sma50, d.ret_12_1
+    FROM stock_valuations v
+    JOIN universe_constituents c ON c.symbol = v.symbol AND c.universe = v.universe
+    LEFT JOIN LATERAL (
+        SELECT close, adj_close FROM stock_prices
+        WHERE symbol = v.symbol AND ts >= v.ts - interval '10 days' AND ts <= v.ts
+        ORDER BY ts DESC LIMIT 1) p ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT value_score, quality_score, momentum_score, eligible FROM stock_scores
+        WHERE symbol = v.symbol AND universe = v.universe
+          AND ts >= v.ts - interval '7 days' AND ts <= v.ts
+        ORDER BY ts DESC LIMIT 1) s ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT piotroski_f_score, piotroski_f_tested, altman_zone, operating_accruals
+        FROM stock_scientific_metrics
+        WHERE symbol = v.symbol AND ts >= v.ts - interval '10 days' AND ts <= v.ts
+        ORDER BY ts DESC LIMIT 1) m ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT max(value) FILTER (WHERE metric = 'sma200_ratio') AS sma200,
+               max(value) FILTER (WHERE metric = 'sma50_ratio') AS sma50,
+               max(value) FILTER (WHERE metric = 'ret_12_1') AS ret_12_1
+        FROM (
+            SELECT DISTINCT ON (metric) metric, value
+            FROM stock_metrics_daily
+            WHERE symbol = v.symbol
+              AND metric IN ('sma200_ratio', 'sma50_ratio', 'ret_12_1')
+              AND ts >= v.ts - interval '10 days' AND ts <= v.ts
+            ORDER BY metric, ts DESC
+        ) t) d ON TRUE
     WHERE v.ts = %s AND v.fair_value IS NOT NULL
 """
 
@@ -117,6 +157,23 @@ def snapshot(conn):
             for ts in sorted(dates):
                 cur.execute(sql, (ts,))
                 rows += [(kind, s, u, ts, v, a, c) for s, u, v, a, c in cur.fetchall()]
+        # Phase 2 (/ideas): snapshot daily entry_signal (blended score + BUY/HOLD/SELL code)
+        # per universe at the latest valuation date and any missed date in the last 7 days.
+        cur.execute(LATEST_TS_SQL.format(table="stock_valuations"))
+        latest_val = cur.fetchone()[0]
+        entry_dates = [latest_val] if latest_val is not None else []
+        cur.execute(MISSING_TS_SQL.format(table="stock_valuations"), ("entry_signal",))
+        for (missed_ts,) in cur.fetchall():
+            if missed_ts is not None and missed_ts not in entry_dates:
+                entry_dates.append(missed_ts)
+        for ts in sorted(entry_dates):
+            cur.execute(SNAP_ENTRY_SQL, (ts,))
+            by_uni = {}
+            for rec in cur.fetchall():
+                by_uni.setdefault(rec[1], []).append(rec)
+            for uni_rows in by_uni.values():
+                for s, u, sc, vc, adj in entry_signal.score_universe(uni_rows):
+                    rows.append(("entry_signal", s, u, ts, sc, vc, adj))
     if not rows:
         return 0
     with conn.transaction():

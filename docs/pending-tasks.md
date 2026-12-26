@@ -176,12 +176,12 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
 **Projects — each needs its own session(s) plus a decision or ADR (order per §16 priorities):**
 | Project | Size | Gate / first decision |
 |---|---|---|
-| **EV-1 historical index membership** | ✅ US done 2026-10-26 (ADR 0025, `index_membership` live, drift 0) — US signal work UNBLOCKED; 🔶 India half deferred (NSE PDFs, own session) | India: ~1 session |
+| **EV-1 historical index membership** | ✅ US done 2026-10-26 (ADR 0025, `index_membership` live, drift 0) — US signal work UNBLOCKED; 🔶 India parser/loader built 2026-12-26 (`nifty_membership.py`, tested, rides `data:v20` — needs NSE historical reconstitution circular archive to populate `index_membership`) | India: supply circular PDFs/CSV |
 | ~~**UI / Analysis Explorer**~~ | ✅ BOTH PHASES LIVE 2026-10-26: 4 new Grafana dashboards (24 queries validated as grafana_ro pre-apply; 11 total) + the **marketview** web app in its own repo (ADR 0027, `local/marketview:v4` on pi1, all routes canaried 200, bad input 404s) — port-forward exposure; NodePort/`tailscale serve` = 🤔 owner choice | done |
 | ~~EV-9 (roadmap half): more statement lines~~ | ✅ done 2026-10-26, `screener:v17` live, canary 3/3; universe fills on the 10-31 weekly run | done |
-| EV-10…14 → EV-17/18 composite v2 | 2+ sessions | data gates CLEARED 2026-10-26 (EV-1 US + EV-9 live); next = EV-0 §5 re-run on point-in-time membership, then per-universe rules = owner |
-| ~~G-20 factor returns~~ | ✅ done 2026-10-26 (`factors-fetcher:v1` live, terms verified; EV-0 §5 test-4 extension rides the next scoring change) | done |
-| G-21 extra signals | ✅ Amihud/max_daily_ret/idio_vol + industry_momentum added to `ev0.py` + EV-0 §5 tested ✅ — **but the `industry_momentum` and `distress_score` results predate the 2026-11-19 fixes (compounding, NaN, look-ahead) and must be re-run** (§1); net payout yield, distress score need fundamentals/sector data | each must pass EV-0 §5 |
+| EV-10…14 → EV-17/18 composite v2 | ✅ EV-10…14 & `composite_v2` tested 2026-12-26 (`ev0.py run-pit` + FF5/IIM-A α, `out/ev0/report-ev19-20-2026-12-26.md`): all FAIL §5 on SP500 PIT (`share_issuance` best IC 0.019 t 2.7; `accruals` α +5.0%/yr t 3.0); NIFTY500 `composite_v2` PASSes §5 on biased universe (IC 0.051 t 4.6) but IIM-A 4F α t 1.1 → **composite unchanged (ADR 0018)**; 🔶 EV-18 measured confidence open | EV-1 India / per-universe rule = owner |
+| ~~G-20 factor returns~~ | ✅ done 2026-10-26 (`factors-fetcher:v1` live, terms verified); ✅ **2026-12-26 EV-0 §5 test-4 factor-alpha extension done** (`ev0.py` `export_factors` + `factor_alpha` NW-HAC vs US FF5+MOM / IN IIM-A 4F) | done |
+| G-21 extra signals | ✅ Amihud/max_daily_ret/idio_vol + post-fix `industry_momentum` & `distress_score` EV-0 §5 tested 2026-12-26 (`out/ev0/report-2026-12-26.md` with FF5/IIM-A α): all FAIL §5 jointly (composite unchanged); net payout yield not built | each must pass EV-0 §5 |
 | **Orin Nano STT/TTS voice node** | ✅ **Services live on orin1 2026-11-19** (`stt-service:v3`, `tts-service:v2`; Dockerfiles + pinned `requirements.txt`, optional bearer auth, request limits, `tests/test_voice.py`; round trip verified). The 11-17 deployment never worked: TTS crash-looped (wrong Piper API, wrong model file), STT returned 500 on every request (PyAV 19). ✅ **Bot wired 2026-11-19 (`telegram-digest:v45`)**: a voice note is transcribed and answered like text, read-only (verified from the bot pod: speech → “Reliance price” → `/stock RELIANCE.NS`; the Telegram download hop needs one real voice note from a phone). Whisper model cached on the node. 🔶 Remaining: the `voice-api-token` Secret (owner-run, §1); spoken replies via `tts-service` (not built — replies are tables) | small | owner |
 | ~~Auto/FMCG + MIDCAP150 fetcher~~ | ✅ done 2026-10-26 (`nse-fetcher:v7`, series live 2015→today) | done |
 | ~~ML-0 experiment infra~~ | ✅ done 2026-11-04 — `ops-tools/ml0.py` (walk-forward splitter, leakage test, trial budget, `ml_runs` tracking via `app.ml_runs`); tested end-to-end with ret_12m across 5 universes | ~1 session |
@@ -320,7 +320,7 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
   2. `model-watch` Telegram alerts — `cd ../llm-gateway && ops/model-watch.sh install` (copies the two Telegram
      fields from `market-data/telegram-bot` into `llm/llm-gateway-alerts`, never printed).
   3. Tailnet exposure of marketview + Grafana — the block under "OWNER-RUN: tailnet exposure" below.
-  4. OS-8 backup role — needs a new role + Secret; no commands written yet (design first).
+  4. OS-8 backup role — `31-backup-role.sql` + `PGUSER`-parameterized `pg-backup` staged 2026-12-26; owner runs schema Job + `pg-backup-ro` Secret + `PGUSER` flip (`docs/backup-restore-runbook.md` §3).
   Phone checks (bot commands, one real voice note) are also yours.
 
 ### 2026-11-15 open-source roadmap review (`market-pipeline-github-improvement-roadmap.md`)
@@ -369,9 +369,7 @@ The ids **OS-n** are stable; cite them when picking one up. Legend as in the hea
   into a network-less `timescale/timescaledb:2.30.1-pg16` container in 80 s (pg_restore 72 s); 19 hypertables, 642
   chunks; seven tables compared with live, all identical. Only errors: 714 GRANTs to roles a bare server lacks.
   Not rehearsed: pointing the cluster's clients at the copy. Record: `docs/backup-restore-runbook.md` §3.
-- [ ] 🔶 **OS-8: Backup credential separation** (doc §5 security). `pg-backup`/`restore-drill` use the `postgres`
-  superuser. Consider a dedicated backup role (`pg_read_all_data`, PG14+) for the dump side, with restore staying
-  superuser. Needs a Secret, so the owner runs the secret step (tracker §1 pattern). Small.
+- [ ] 🔶 **OS-8: Backup credential separation** (doc §5 security). **2026-12-26 staged in repo:** `31-backup-role.sql` in `manifests/timescaledb/schema-configmap.yaml` creates least-privilege `pg_backup_ro` (`pg_read_all_data` + `job_runs` INSERT) and `manifests/backup/cronjob.yaml` is parameterized via `PGUSER` (still defaults to `postgres` so tonight's backup is unaffected). Remaining: owner runs the schema Job, sets `pg_backup_ro` password into Secret `pg-backup-ro`, and flips `pg-backup` `PGUSER` (`docs/backup-restore-runbook.md` §3). Restore stays superuser.
 - [ ] 🤔 **OS-9: PITR (pgBackRest + WAL archiving) decision**, after the Vostro off-site copy (AR-11) runs.
   - For: write-once tables (prediction snapshots, raw headlines, `bot_users`) can't be re-fetched.
   - Against: WAL archiving adds I/O and config on the EOL TX2.
@@ -545,10 +543,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   predicted price path, and overlays it (dashed, anchored to today's price) on the dossier price chart behind a toggle. Stdlib `urllib`
   only (no new deps, 192 MiB ceiling); hermetic tests added. Degrades gracefully if the service is down. Rides the next marketview
   image cycle (tag bump → v17, no-registry §6 cycle).
-- [ ] 🤔 **marketview `/ideas` owner decisions:** (1) Buy/Hold/Sell labels vs marketview AGENTS.md rule 7 ("label, never
-  editorialize") — record the exception in the rule or rename the labels; (2) weights/thresholds are unvalidated constants —
-  snapshot the signal as a `prediction_snapshots` kind so `/scorecard` can test it (Phase 2 in the marketview doc); (3) merge + push
-  the branch.
+- [x] ✅ 2026-12-26 **marketview `/ideas` cleanup & Phase 2 code:** (1) recorded the explicit `Buy / Hold / Sell` exception in `../marketview/AGENTS.md` rule 7 + `docs/IDEAS-ENTRY-SIGNALS.md`; (2) confirmed `feat/ideas-entry-signals` + `feat/kronos-overlay` merged into `master` (`93d7e83` pushed to `origin/master`, merged local branches deleted); (3) implemented Phase 2 `entry_signal` scorecard snapshots (`manifests/stock-screener/scripts/entry_signal.py` wired into `predictions.py` + `manifests/images/data/Dockerfile`, parity-tested against `../marketview/app/signals.py` in `tests/test_feature_jobs.py`). Rides the next natural `marketdata-data:v20` §6 rebuild.
 - [ ] 🔑 **OWNER-RUN: tailnet exposure of marketview + Grafana** (feature wave #3, ADR 0028 §6 — the
   agent permission system refuses to widen network exposure, by design). pi1 is on the tailnet.
   From the workstation (resolves the ClusterIPs, then configures serve on pi1 over ssh):
@@ -1209,11 +1204,8 @@ P0 do first · P1 next · P2 after · P3 later. Ratings are my priors; re-rate a
   attribution in the fetcher header); IIM-A asks for the Agarwalla–Jacob–Varma (2013) citation — recorded in
   the fetcher header. **First AR-2/AR-3 adopter**: mdjob `write_window` + `job_run` (first `job_runs` row:
   ok/7674). The release-stamped IIM-A filename is scraped from the index page each run.
-  Still open from this item: extend EV-0 §5 test 4 to "beyond the standard factors" (an ev0.py change —
-  do it with the next scoring change, EV-0 discipline).
-- [ ] 🔶 **P2 · G-21** extra signals testable from data on hand: net payout yield (Boudoukh et al. 2007), distress score,
-  Amihud illiquidity (2002), max daily return / idiosyncratic volatility (Bali et al. 2011), industry momentum
-  (Moskowitz & Grinblatt 1999) — citations from memory, verify; each must pass EV §5.
+  ✅ **2026-12-26 EV-0 §5 test-4 factor-alpha extension done:** `ops-tools/ev0.py` now exports `factor_returns` → `out/ev0/factors.parquet` and reports annualized OLS alpha + Newey-West HAC t-stat (`α /yr`, `α t`) against US FF5+MOM and India IIM-A 4F in both `report-*.md` and `report-ev19-20-*.md` (+ `FactorAlphaTest` in `tests/test_ev0.py`).
+- [ ] 🔶 **P2 · G-21** extra signals testable from data on hand: ✅ **2026-12-26 post-fix EV-0 re-run complete** (`out/ev0/report-2026-12-26.md` with FF5+MOM / IIM-A 4F α): `amihud`, `max_daily_ret`, `idio_vol`, fixed `industry_momentum` (SP500 IC −0.015 t −1.7; NIFTY500 IC +0.031 t 3.2 but IIM-A 4F α t 0.8), and fixed PIT `distress_score` (SP500 IC +0.006 t 0.5, α t −0.3) all **FAIL §5** jointly. Remaining unbuilt: net payout yield (Boudoukh et al. 2007).
 - [x] ✅ 2026-10-20 **P2 · G-22** S&P symbols without EDGAR rows — **CLOSED** (502/503 active S&P symbols have EDGAR rows; only `VYLR` lacks SEC companyfacts as a new spin-off).
 
 ### Evidence-based signals (plan 2026-10-10 — `evidence-based-signals-roadmap.md`)
@@ -1232,11 +1224,9 @@ P0 do first · P1 next · P2 after · P3 later. Ratings are my priors; re-rate a
   needed for the past).
 - [ ] 🔶 **EV-3/EV-4/EV-5/EV-7** — EV-3/4/5 **tested 2026-10-18** (EV-0 §5a): 12-1 momentum passes on NIFTY only; near-high and beta fail
   both. Not added to `stock_metrics` until composite v2 is decided. EV-7 (index trend flag) is a display item, not a score — not started.
-- [ ] 🔶 **EV-1 historical index membership — India half open** (✅ US S&P 500 done 2026-10-26 via ADR 0025 `membership-history`; remaining: NSE reconstitution circulars/PDFs for survivorship-free NIFTY backtests).
-- [ ] 🔶 **EV-10…EV-14** profitability, investment, accruals, issuance, F-score / G-score (✅ **EV-9** statement lines done 2026-10-26 / verified 2026-11-03).
-- [ ] 🔶 **EV-17** composite v2: replace the growth factor with profitability +
-  investment, equal weights. **EV-18** replace the heuristic confidence score with
-  measured IC and hit rate.
+- [ ] 🔶 **EV-1 historical index membership — India half in progress** (✅ US S&P 500 done 2026-10-26 via ADR 0025 `membership-history`; ✅ **2026-12-26 India parser/loader built**: `manifests/stock-screener/scripts/nifty_membership.py` parses NSE `ind_nifty500list.csv`, normalized change-log CSVs, NSE reconstitution `.txt`/`.pdf` circulars, and weekly `universe_membership_snapshots` with drift guard → `index_membership`, tested in `tests/test_membership_history.py`, rides `data:v20`; remaining: supply historical NSE reconstitution circulars/CSV to populate pre-2026-10 intervals).
+- [x] ✅ 2026-12-26 **EV-10…EV-14 tested via EV-0 PIT + FF5/IIM-A α** (`out/ev0/report-ev19-20-2026-12-26.md`; ✅ **EV-9** statement lines done 2026-10-26 / verified 2026-11-03): `gpa`, `op_prof`, `asset_growth`, `accruals`, `share_issuance`, `f_score` all **FAIL §5 on SP500 PIT** (best rank IC: `share_issuance` +0.019, NW t 2.7, net +0.8%/yr; best factor alpha: `accruals` FF5+MOM α +5.0%/yr, t 3.0, though 2nd-half IC negative). Composite unchanged per ADR 0018.
+- [ ] 🔶 **EV-17 / EV-18** — **EV-17 (`composite_v2`: value + gpa + asset_growth + ret_12_1) tested 2026-12-26**: **FAIL jointly** (SP500 IC +0.001 t 0.1, net −2.9%/yr, FF5+MOM α −0.8%/yr t −0.5; NIFTY500 biased PASSes §5 with IC +0.051 t 4.6, net +7.7%/yr, but IIM-A 4F α +3.3%/yr t 1.1 → explained by standard Indian MOM/HML). Composite unchanged per ADR 0018; re-run India after EV-1 India population. **EV-18** (replace heuristic confidence score with measured IC/hit rate) remains open.
 - [ ] 🔶 **EV-6/EV-8/EV-15/EV-16** risk-scaled and residual momentum, post-earnings
   drift, portfolio rules.
 

@@ -50,8 +50,8 @@ class PredictionsTest(unittest.TestCase):
         self.assertEqual(predictions.BENCH["NIFTY500"], "^CRSLDX")
 
     def test_every_hypertable_sql_is_bounded(self):
-        for name in ("SNAP_SCORES_SQL", "SNAP_VAL_SQL", "PX_AT_SQL",
-                     "BENCH_AT_SQL"):
+        for name in ("SNAP_SCORES_SQL", "SNAP_VAL_SQL", "SNAP_ENTRY_SQL",
+                     "PX_AT_SQL", "BENCH_AT_SQL"):
             sql = getattr(predictions, name)
             self.assertIn("ts >=", sql, name)
 
@@ -232,6 +232,8 @@ class PredictionMissedDayBackfill(unittest.TestCase):
                     self._res = [("AAPL", "SP500", 1.0, 80.0, 200.0)]
                 elif s.startswith("SELECT v.symbol"):
                     self._res = [("AAPL", "SP500", 15.0, 230.0, 200.0)]
+                elif s.startswith("SELECT c.symbol"):
+                    self._res = []
                 elif s.startswith("DELETE FROM prediction_snapshots"):
                     deleted.append(params)
 
@@ -265,6 +267,124 @@ class PredictionMissedDayBackfill(unittest.TestCase):
         self.assertIn(("valuation_upside", d2), deleted)
         self.assertIn("ts >= s.ts - interval '10 days'", predictions.SNAP_SCORES_SQL)
         self.assertIn("ts >= v.ts - interval '10 days'", predictions.SNAP_VAL_SQL)
+        self.assertIn("ts >= v.ts - interval '10 days'", predictions.SNAP_ENTRY_SQL)
+
+    def test_snapshot_records_entry_signal_rows(self):
+        d2 = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        inserted = []
+
+        class FakeCur:
+            def __init__(self):
+                self._res = []
+                self._one = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def execute(self, sql, params=()):
+                s = " ".join(sql.split())
+                if s.startswith("SELECT max(ts)"):
+                    self._one = (d2,)
+                elif s.startswith("SELECT DISTINCT s.ts"):
+                    self._res = []
+                elif s.startswith("SELECT s.symbol") or s.startswith("SELECT v.symbol"):
+                    self._res = []
+                elif s.startswith("SELECT c.symbol"):
+                    self._res = [
+                        ("GOOD", "SP500", "Tech", 100.0, 100.0, 140.0, 6,
+                         0.90, 0.85, 0.80, True, 8, 9, "safe", -0.02, 1.15, 1.02, 0.30),
+                        ("BAD", "SP500", "Tech", 100.0, 100.0, 70.0, 5,
+                         0.15, 0.20, 0.15, True, 2, 9, "distress", 0.14, 0.82, 0.88, -0.35),
+                    ]
+
+            def executemany(self, sql, rows):
+                inserted.extend(rows)
+
+            def fetchone(self):
+                return self._one
+
+            def fetchall(self):
+                return self._res
+
+        class FakeConn:
+            def cursor(self):
+                return FakeCur()
+
+            def transaction(self):
+                class _Tx:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        pass
+                return _Tx()
+
+        count = predictions.snapshot(FakeConn())
+        self.assertEqual(count, 2)
+        by_sym = {r[1]: r for r in inserted}
+        self.assertEqual(by_sym["GOOD"][0], "entry_signal")
+        self.assertGreaterEqual(by_sym["GOOD"][4], 68.0)
+        self.assertEqual(by_sym["GOOD"][5], 1.0)     # BUY
+        self.assertLessEqual(by_sym["BAD"][4], 42.0)
+        self.assertEqual(by_sym["BAD"][5], -1.0)     # SELL
+
+
+class EntrySignalTest(unittest.TestCase):
+    """Phase 2 /ideas entry_signal scoring and vetoes."""
+
+    def test_buy_sell_and_vetoes(self):
+        import entry_signal
+        rows = [
+            # Strong BUY
+            ("BUY1", "SP500", "Tech", 100.0, 100.0, 145.0, 6,
+             0.90, 0.85, 0.80, True, 8, 9, "safe", -0.02, 1.15, 1.02, 0.30),
+            # High score but Altman distress -> vetoed to HOLD (0.0)
+            ("DIST", "SP500", "Tech", 100.0, 100.0, 145.0, 6,
+             0.90, 0.85, 0.80, True, 8, 9, "distress", -0.02, 1.15, 1.02, 0.30),
+            # High score but only 3 valuation methods -> vetoed to HOLD (0.0)
+            ("FEWM", "SP500", "Tech", 100.0, 100.0, 145.0, 3,
+             0.90, 0.85, 0.80, True, 8, 9, "safe", -0.02, 1.15, 1.02, 0.30),
+            # Value trap: value >= 60, quality < 35 -> vetoed to HOLD
+            ("TRAP", "SP500", "Tech", 100.0, 100.0, 150.0, 6,
+             0.95, 0.20, 0.90, True, 2, 9, "grey", 0.12, 1.15, 1.01, 0.35),
+            # Clear SELL
+            ("SELL1", "SP500", "Tech", 100.0, 100.0, 65.0, 5,
+             0.10, 0.15, 0.10, True, 1, 9, "distress", 0.15, 0.80, 0.85, -0.40),
+        ]
+        res = {s: (sc, vc) for s, _u, sc, vc, _a in entry_signal.score_universe(rows)}
+        self.assertEqual(res["BUY1"][1], 1.0)
+        self.assertEqual(res["DIST"][1], 0.0)
+        self.assertEqual(res["FEWM"][1], 0.0)
+        self.assertNotEqual(res["TRAP"][1], 1.0)
+        self.assertEqual(res["SELL1"][1], -1.0)
+
+    def test_matches_marketview_signals_if_sibling_repo_present(self):
+        import entry_signal
+        mv = Path(__file__).resolve().parent.parent.parent / "marketview" / "app" / "signals.py"
+        if not mv.exists():
+            return
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("mv_signals", mv)
+        mvs = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(mvs)
+        rows = [
+            ("AAA", "SP500", "Tech", 100.0, 100.0, 130.0, 6,
+             0.80, 0.75, 0.70, True, 7, 9, "safe", -0.01, 1.10, 1.01, 0.20),
+            ("BBB", "SP500", "Tech", 100.0, 100.0, 80.0, 5,
+             0.20, 0.30, 0.25, True, 3, 9, "grey", 0.08, 0.90, 0.92, -0.15),
+        ]
+        ours = {s: (sc, vc) for s, _u, sc, vc, _a in entry_signal.score_universe(rows)}
+        mv_rows = []
+        for r in rows:
+            d = dict(zip(entry_signal.COLS, r))
+            mv_rows.append(tuple(d.get(c) for c in mvs.COLS))
+        theirs = {i["s"]: i for i in mvs.build(mv_rows)["items"]}
+        for sym, (sc, vc) in ours.items():
+            self.assertAlmostEqual(sc, theirs[sym]["score"], places=1)
+            self.assertEqual(vc, entry_signal.VERDICT_CODE[theirs[sym]["v"]])
 
 
 class SecMapOutage(unittest.TestCase):

@@ -141,5 +141,92 @@ class MainGuards(unittest.TestCase):
         self.assertEqual(RUNS, ["membership-history"])
 
 
+NIFTY_SCRIPT = ROOT / "manifests/stock-screener/scripts/nifty_membership.py"
+nspec = importlib.util.spec_from_file_location("nifty_membership", NIFTY_SCRIPT)
+nm = importlib.util.module_from_spec(nspec)
+nspec.loader.exec_module(nm)
+
+
+class NiftyMembershipTest(unittest.TestCase):
+    def test_norm_suffixes_ns_and_skips_dummy(self):
+        self.assertEqual(nm.norm("RELIANCE"), "RELIANCE.NS")
+        self.assertEqual(nm.norm("M&M"), "M&M.NS")
+        self.assertEqual(nm.norm("TCS.NS"), "TCS.NS")
+        self.assertIsNone(nm.norm("DUMMYHEG"))
+        self.assertIsNone(nm.norm(""))
+
+    def test_parse_current_csv(self):
+        csv_text = ("Company Name,Industry,Symbol,Series,ISIN Code\n"
+                    "Reliance Industries,Oil,RELIANCE,EQ,INE002A01018\n"
+                    "Dummy Co,Capital Goods,DUMMYXYZ,EQ,DUMMY01\n"
+                    "Tata Consultancy,IT,TCS,EQ,INE467B01029\n")
+        cur = nm.parse_current_csv(csv_text)
+        self.assertEqual(set(cur.keys()), {"RELIANCE.NS", "TCS.NS"})
+
+    def test_parse_changes_csv(self):
+        csv_text = ("effective_date,action,symbol\n"
+                    "2025-03-28,excluded,OLDCO\n"
+                    "2025-03-28,included,NEWCO\n"
+                    "2025-09-30,add,DUMMY1\n")
+        evs = nm.parse_changes_csv(csv_text)
+        self.assertEqual(evs, [
+            (date(2025, 3, 28), "remove", "OLDCO.NS"),
+            (date(2025, 3, 28), "add", "NEWCO.NS"),
+        ])
+
+    def test_parse_circular_text_paired_and_separate_blocks(self):
+        paired = """
+        NSE Indices Press Release
+        The following changes shall become effective from March 28, 2025:
+        NIFTY 500
+        Sr. No.   Excluded   Included
+        1         OLD1       NEW1
+        2         OLD2       NEW2
+        NIFTY 100
+        1         IGNORE1    IGNORE2
+        """
+        evs = nm.parse_circular_text(paired)
+        self.assertIn((date(2025, 3, 28), "remove", "OLD1.NS"), evs)
+        self.assertIn((date(2025, 3, 28), "add", "NEW1.NS"), evs)
+        self.assertIn((date(2025, 3, 28), "remove", "OLD2.NS"), evs)
+        self.assertIn((date(2025, 3, 28), "add", "NEW2.NS"), evs)
+        self.assertFalse(any("IGNORE" in e[2] for e in evs))
+
+        separate = """
+        Effective date: 30-Sep-2024
+        NIFTY 500
+        Excluded
+        DROPME
+        Included
+        ADDME
+        """
+        evs2 = nm.parse_circular_text(separate)
+        self.assertEqual(evs2, [
+            (date(2024, 9, 30), "remove", "DROPME.NS"),
+            (date(2024, 9, 30), "add", "ADDME.NS"),
+        ])
+
+    def test_events_from_snapshots_and_build_intervals(self):
+        snaps = [
+            (date(2026, 10, 18), {"A.NS", "B.NS"}),
+            (date(2026, 10, 25), {"A.NS", "C.NS"}),
+        ]
+        evs = nm.events_from_snapshots(snaps)
+        self.assertEqual(evs, [
+            (date(2026, 10, 25), "add", "C.NS"),
+            (date(2026, 10, 25), "remove", "B.NS"),
+        ])
+        cur = {"A.NS": nm.FLOOR, "C.NS": nm.FLOOR}
+        evs_plus = evs + [(date(2024, 3, 28), "add", "DANG.NS")]
+        iv, dangling = nm.build_intervals(cur, evs_plus)
+        by_sym = {}
+        for s, a, r in iv:
+            by_sym.setdefault(s, []).append((a, r))
+        self.assertEqual(by_sym["A.NS"], [(nm.FLOOR, None)])
+        self.assertEqual(by_sym["B.NS"], [(nm.FLOOR, date(2026, 10, 25))])
+        self.assertEqual(by_sym["C.NS"], [(date(2026, 10, 25), None)])
+        self.assertEqual(dangling, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

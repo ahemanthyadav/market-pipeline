@@ -20,8 +20,8 @@ RUN pip install --no-cache-dir -r requirements.lock
 COPY fx-fetcher.py intraday-fetcher.py nse-indices.py rates-fetcher.py \
      ta-compute.py yfinance-fetcher.py yields-fetcher.py \
      universe_refresh.py stock_prices.py stock_fundamentals.py stock_metrics.py \
-     stock_screener.py stock_report.py valuation.py predictions.py \
-     earnings_calendar.py accuracy_check.py membership_history.py nse_fundamentals.py \
+     stock_screener.py stock_report.py valuation.py predictions.py entry_signal.py \
+     earnings_calendar.py accuracy_check.py membership_history.py nifty_membership.py nse_fundamentals.py \
      corporate_actions_backfill.py history_backfill.py fx-backfill.py \
      mdjob.py ml1.py ml3.py ml3_volatility.py pgcompat.py sessions.py ./
 CMD ["python", "stock_prices.py"]

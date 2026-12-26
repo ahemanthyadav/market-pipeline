@@ -78,6 +78,22 @@ def export(start):
         print(f"financials: {len(fin)} rows, {fin.symbol.nunique()} symbols")
     else:
         print("financials: 0 rows (no EDGAR facts yet)")
+    export_factors(cmd)
+
+
+def export_factors(cmd):
+    """G-20: export published factor_returns (US FF5+MOM, IN IIM-A 4F) -> out/ev0/factors.parquet."""
+    fsql = ("COPY (SELECT market, factor, ts::date AS d, value FROM factor_returns "
+            "ORDER BY 1, 2, 3) TO STDOUT WITH CSV HEADER")
+    raw = subprocess.run(cmd + " -v ON_ERROR_STOP=1 -c " + _q(fsql), shell=True, check=True,
+                         capture_output=True).stdout
+    if raw.strip():
+        fac = pd.read_csv(io.BytesIO(raw), parse_dates=["d"])
+        os.makedirs(OUT, exist_ok=True)
+        fac.to_parquet(f"{OUT}/factors.parquet", index=False)
+        print(f"factors: {len(fac)} rows, markets {sorted(fac.market.unique())}")
+    else:
+        print("factors: 0 rows")
 
 
 def _q(s):
@@ -140,6 +156,62 @@ def nw_t(x, lag=6):
     return m / np.sqrt(s / n) if s > 0 else np.nan
 
 
+FACTOR_COLS = {
+    "US": ["MKT_RF", "SMB", "HML", "RMW", "CMA", "MOM"],
+    "IN": ["MKT_RF", "SMB", "HML", "MOM"],
+}
+
+
+def market_of(universe):
+    return "IN" if universe.upper().startswith("NIFTY") else "US"
+
+
+def factor_alpha(spread, factors, market, lag=6):
+    """G-20 extension to §5 criterion 4: regress monthly Q5-Q1 spread on published
+    factor returns (US FF5+MOM, IN IIM-A 4F) and return (alpha_ann, alpha_t_nw, r2).
+
+    `spread`: Series indexed by signal month-end `t` (whose return is realized in month `t+1`).
+    Aligns each forward return with the NEXT month's factor return (period t + 1 month).
+    Pure, returns (nan, nan, nan) when fewer than 24 overlapping months exist.
+    """
+    if spread is None or spread.empty or factors is None or factors.empty:
+        return np.nan, np.nan, np.nan
+    fsub = factors[factors.market == market]
+    if fsub.empty:
+        return np.nan, np.nan, np.nan
+    fw = fsub.pivot(index="d", columns="factor", values="value")
+    cols = [c for c in FACTOR_COLS.get(market, []) if c in fw.columns]
+    if not cols:
+        return np.nan, np.nan, np.nan
+    fw = fw[cols].copy()
+    fw.index = pd.DatetimeIndex(fw.index).to_period("M")
+    # Forward return from month-end t -> month-end t+1 lives in calendar month (t + 1M).
+    y = pd.Series(spread.values, index=pd.DatetimeIndex(spread.index).to_period("M") + 1,
+                  name="y").dropna()
+    df = pd.concat([y, fw], axis=1, join="inner").dropna()
+    n = len(df)
+    if n < max(24, len(cols) + 6):
+        return np.nan, np.nan, np.nan
+    yv = df["y"].values.astype(float)
+    X = np.column_stack([np.ones(n), df[cols].values.astype(float)])
+    beta, *_ = np.linalg.lstsq(X, yv, rcond=None)
+    e = yv - X @ beta
+    # OLS Newey-West HAC covariance: (X'X)^-1 * (n * S_NW) * (X'X)^-1
+    XtX_inv = np.linalg.pinv(X.T @ X)
+    scores = X * e[:, None]
+    S = scores.T @ scores
+    for k in range(1, min(lag, n - 1) + 1):
+        w = 1.0 - k / (lag + 1.0)
+        g = scores[k:].T @ scores[:-k]
+        S += w * (g + g.T)
+    cov = XtX_inv @ S @ XtX_inv
+    se_alpha = np.sqrt(cov[0, 0]) if cov[0, 0] > 0 else np.nan
+    alpha_t = beta[0] / se_alpha if se_alpha and np.isfinite(se_alpha) else np.nan
+    ss_tot = np.sum((yv - yv.mean()) ** 2)
+    r2 = 1.0 - float(e @ e) / ss_tot if ss_tot > 0 else np.nan
+    return float(beta[0] * 12.0), float(alpha_t), float(r2)
+
+
 def rank(s):
     return s.rank(pct=True)
 
@@ -179,14 +251,20 @@ def evaluate(sig_me, fwd_me, liq_me, controls_me, cost, member_me=None):
     return pd.DataFrame(rows).set_index("t") if rows else pd.DataFrame()
 
 
-def summarize(m):
+def summarize(m, factors=None, market=None):
     if m.empty:
         return {}
     half = len(m) // 2
-    return {"months": len(m), "start": m.index.min().date(), "names": int(m.n.median()),
-            "ic_mean": m.ic.mean(), "ic_t_nw": nw_t(m.ic), "ic_h1": m.ic.iloc[:half].mean(),
-            "ic_h2": m.ic.iloc[half:].mean(), "spread_ann": m.spread.mean() * 12,
-            "net_ann": m.net.mean() * 12, "turnover": m.turnover.mean(), "fm_t_nw": nw_t(m.fm)}
+    out = {"months": len(m), "start": m.index.min().date(), "names": int(m.n.median()),
+           "ic_mean": m.ic.mean(), "ic_t_nw": nw_t(m.ic), "ic_h1": m.ic.iloc[:half].mean(),
+           "ic_h2": m.ic.iloc[half:].mean(), "spread_ann": m.spread.mean() * 12,
+           "net_ann": m.net.mean() * 12, "turnover": m.turnover.mean(), "fm_t_nw": nw_t(m.fm)}
+    if factors is not None and market is not None:
+        a_ann, a_t, r2 = factor_alpha(m.spread, factors, market)
+        out["alpha_ann"] = a_ann
+        out["alpha_t_nw"] = a_t
+        out["factor_r2"] = r2
+    return out
 
 
 def verdict(per_uni):
@@ -269,7 +347,7 @@ def distress_score(px, fin):
     """Altman Z per (date, symbol) from statements already FILED before that date."""
     out = pd.DataFrame(index=px.index, columns=px.columns, dtype=float)
     fin = fin.dropna(subset=["filed"])
-    left = pd.DataFrame({"d": pd.to_datetime(px.index)})
+    left = pd.DataFrame({"d": pd.to_datetime(px.index).astype("datetime64[ns]")})
     for sym, fin_sym in fin[fin.symbol.isin(px.columns)].groupby("symbol"):
         st = pit_statements(fin_sym)
         if st.empty:
@@ -277,7 +355,7 @@ def distress_score(px, fin):
         for m in Z_METRICS:
             if m not in st.columns:
                 st[m] = np.nan
-        st["avail"] = pd.to_datetime(st["avail"])
+        st["avail"] = pd.to_datetime(st["avail"]).astype("datetime64[ns]")
         merged = pd.merge_asof(left, st, left_on="d", right_on="avail",
                                direction="backward", allow_exact_matches=False)
         ta, se = merged["total_assets"], merged["shareholder_equity"]
@@ -293,6 +371,8 @@ def distress_score(px, fin):
 def run(price_cols, start):
     df = pd.read_parquet(f"{OUT}/prices.parquet")
     df = df[df.d >= pd.Timestamp(start) - pd.Timedelta(days=400)]
+    fac_path = f"{OUT}/factors.parquet"
+    factors = pd.read_parquet(fac_path) if os.path.exists(fac_path) else None
     results, table = {}, []
     for price_col in price_cols:
         for uni, g in df.groupby("universe"):
@@ -323,7 +403,7 @@ def run(price_cols, start):
                 ctrl = {c: sig[c].loc[me] for c in EXISTING if c != name}
                 m = evaluate(sig[name].loc[me], fwd, liq, ctrl, COST.get(uni, 0.003),
                              member_me=member)
-                sm = summarize(m)
+                sm = summarize(m, factors=factors, market=market_of(uni))
                 results.setdefault((price_col, name), {})[uni] = sm
                 if sm:
                     table.append({"price": price_col, "signal": name, "universe": uni, **sm})
@@ -341,19 +421,22 @@ def report(results, table, start):
          "> **Survivorship:** SP500 uses POINT-IN-TIME membership (EV-1, ADR 0025 — applied "
          "2026-10-27). Universes without interval history (NIFTY500 and the ADR 0029 expansion) "
          "still use today's constituents; their price-signal results stay biased toward winners.",
-         "> Criterion 4 uses price controls only (the other composite price inputs).", "",
-         "| price | signal | verdict | universe | months | IC | NW t | IC 1st/2nd half | Q5−Q1 /yr | net /yr | turnover | FM t |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "> Criterion 4 uses price controls only (the other composite price inputs); α / α t regress Q5−Q1 on published FF5+MOM (US) / IIM-A 4F (IN) factor returns (G-20).", "",
+         "| price | signal | verdict | universe | months | IC | NW t | IC 1st/2nd half | Q5−Q1 /yr | net /yr | turnover | FM t | α /yr | α t |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for (price_col, name), per in results.items():
         v, crit = verdict(per)
         for uni, s in per.items():
             if not s:
                 continue
+            aa = s.get("alpha_ann", np.nan)
+            at = s.get("alpha_t_nw", np.nan)
             L.append(f"| {price_col} | {name} | **{v}** | {uni} | {s['months']} | {s['ic_mean']:.3f} | "
                      f"{s['ic_t_nw']:.1f} | {s['ic_h1']:.3f}/{s['ic_h2']:.3f} | {s['spread_ann']:.1%} | "
-                     f"{s['net_ann']:.1%} | {s['turnover']:.0%} | {s['fm_t_nw']:.1f} |")
+                     f"{s['net_ann']:.1%} | {s['turnover']:.0%} | {s['fm_t_nw']:.1f} | "
+                     f"{'' if pd.isna(aa) else f'{aa:.1%}'} | {'' if pd.isna(at) else f'{at:.1f}'} |")
         if crit:
-            L.append(f"| | | {' · '.join(k + (' ✓' if ok else ' ✗') for k, ok in crit.items())} | | | | | | | | | |")
+            L.append(f"| | | {' · '.join(k + (' ✓' if ok else ' ✗') for k, ok in crit.items())} | | | | | | | | | | | |")
     path = f"{OUT}/report-{today}.md"
     open(path, "w").write("\n".join(L) + "\n")
     print(path)
@@ -366,12 +449,14 @@ def report(results, table, start):
 # first-filed value — later restatements (comparatives re-filed in the next 10-Q/10-K)
 # are dropped, so the panel never sees a number the market did not have at the time.
 PIT_SOURCES = ("edgar", "nse_cons", "nse_sa")
-PIT_METRICS = ("eps", "net_income", "operating_income", "total_revenue", "ocf", "capex",
-               "shareholder_equity", "total_debt", "shares_outstanding",
+PIT_METRICS = ("eps", "net_income", "operating_income", "total_revenue", "gross_profit",
+               "ocf", "capex", "shareholder_equity", "total_debt", "total_assets",
+               "current_assets", "current_liabilities", "shares_outstanding",
                "profit_before_tax", "finance_costs")
-FLOW = ("eps", "net_income", "operating_income", "total_revenue", "ocf", "capex",
-        "profit_before_tax", "finance_costs")
-INSTANT = ("shareholder_equity", "total_debt")
+FLOW = ("eps", "net_income", "operating_income", "total_revenue", "gross_profit",
+        "ocf", "capex", "profit_before_tax", "finance_costs")
+INSTANT = ("shareholder_equity", "total_debt", "total_assets", "current_assets", "current_liabilities")
+EV10_14 = ("gpa", "op_prof", "asset_growth", "accruals", "share_issuance", "f_score")
 STALE_DAYS = 456          # ~15 months: an older fact counts as missing
 SUE_N, SUE_MIN = 8, 4     # sigma over the prior 8 seasonal differences, at least 4
 SUE_HOLD_DAYS = 91        # a surprise is "live" for ~60 trading days after its filing
@@ -409,6 +494,7 @@ def export_pit():
     spl = pd.read_csv(io.BytesIO(raw), parse_dates=["d"])
     spl.to_parquet(f"{OUT}/splits.parquet", index=False)
     print(f"splits: {len(spl)} events, {spl.symbol.nunique()} symbols")
+    export_factors(cmd)
 
 
 def first_filed(ff):
@@ -541,7 +627,10 @@ def asof_panel(facts, me, symbols, value="value", max_age=STALE_DAYS, age_from="
     f = f[prior.isna() | (f.period_end > prior)]
     grid = pd.DataFrame({"t": np.repeat(me.values, f.symbol.nunique()),
                          "symbol": np.tile(f.symbol.unique(), len(me))}).sort_values("t")
-    m = pd.merge_asof(grid, f.sort_values("filed")[["symbol", "filed", "period_end", value]],
+    right = f.sort_values("filed")[["symbol", "filed", "period_end", value]].copy()
+    right["filed"] = pd.to_datetime(right["filed"]).astype(grid["t"].dtype)
+    right["period_end"] = pd.to_datetime(right["period_end"]).astype(grid["t"].dtype)
+    m = pd.merge_asof(grid, right,
                       left_on="t", right_on="filed", by="symbol", allow_exact_matches=False,
                       direction="backward")
     age = (m.t - m[age_from]).dt.days
@@ -588,21 +677,48 @@ def fundamental_panels(fin, splits, me, symbols, close_me):
     out["sue"] = asof_panel(sue_events(flows[flows.metric == "eps"]), me, symbols, value="sue",
                             max_age=SUE_HOLD_DAYS, age_from="filed")
     ni, oi, rev = P(t4, "net_income"), P(t4, "operating_income"), P(t4, "total_revenue")
+    gp, ocf = P(t4, "gross_profit"), P(t4, "ocf")
     eq, debt = P(inst, "shareholder_equity"), P(inst, "total_debt")
-    mcap = P(sh, "shares_outstanding") * close_me
+    ta = P(inst, "total_assets")
+    ca, cl = P(inst, "current_assets"), P(inst, "current_liabilities")
+    sh_p = P(sh, "shares_outstanding")
+    mcap = sh_p * close_me
     is_us = ff.source.eq("edgar").groupby(ff.symbol).any().reindex(symbols, fill_value=False)
     us = is_us[is_us].index
     ind = is_us[~is_us].index
-    # US (EDGAR): the screener's sleeves rebuilt point-in-time.
-    #   value  = E/P (pe inverted, so losses rank cheap-last instead of best), B/P (pb),
-    #            EBIT/EV (ev_ebitda proxy — the EDGAR set has no D&A; EV = mcap + gross debt,
-    #            no cash credit, as ADR 0026), FCF yield = (OCF - capex) / mcap
-    #   quality = ROE, operating margin, -D/E   (all TTM flows over latest balance sheet)
+    # US (EDGAR): EV-20 sleeves + EV-10..14 (profitability, investment, accruals, issuance, F-score)
+    ta_prev = ta.shift(12)
+    sh_prev = sh_p.shift(12)
+    roa = ratio(ni, ta)
+    lev = ratio(debt, ta)
+    cr = ratio(ca, cl)
+    gm = ratio(gp, rev)
+    at = ratio(rev, ta)
+    f_bits = [
+        (roa > 0).astype(float).where(roa.notna()),
+        (ocf > 0).astype(float).where(ocf.notna()),
+        (roa > roa.shift(12)).astype(float).where(roa.notna() & roa.shift(12).notna()),
+        (ocf > ni).astype(float).where(ocf.notna() & ni.notna()),
+        (lev < lev.shift(12)).astype(float).where(lev.notna() & lev.shift(12).notna()),
+        (cr > cr.shift(12)).astype(float).where(cr.notna() & cr.shift(12).notna()),
+        (sh_p <= sh_prev).astype(float).where(sh_p.notna() & sh_prev.notna()),
+        (gm > gm.shift(12)).astype(float).where(gm.notna() & gm.shift(12).notna()),
+        (at > at.shift(12)).astype(float).where(at.notna() & at.shift(12).notna()),
+    ]
+    f_tested = sum(b.notna().astype(int) for b in f_bits)
+    f_score = sum(b.fillna(0.0) for b in f_bits).where(f_tested >= 6)
     us_c = {"ep": ratio(ni, mcap), "bp": ratio(eq, mcap),
             "ebit_ev": ratio(oi, mcap + debt.fillna(0)),
-            "fcf_yield": ratio(P(t4, "ocf") - P(t4, "capex").abs(), mcap),
+            "fcf_yield": ratio(ocf - P(t4, "capex").abs(), mcap),
             "roe": ratio(ni, eq), "op_margin": ratio(oi, rev),
-            "low_de": -ratio(debt, eq)}
+            "low_de": -ratio(debt, eq),
+            # EV-10..14 (higher = better):
+            "gpa": ratio(gp, ta),
+            "op_prof": ratio(oi, eq),
+            "asset_growth": -ratio(ta - ta_prev, ta_prev),
+            "accruals": -ratio(ni - ocf, ta),
+            "share_issuance": -ratio(sh_p - sh_prev, sh_prev),
+            "f_score": f_score}
     # India (NSE results): income statement only — no balance sheet, no share count.
     #   value  = TTM EPS / price;  quality = EBIT margin, interest cover (EBIT / finance costs)
     eps = P(t4, "eps")
@@ -631,6 +747,8 @@ def run_pit(start):
     fin = pd.read_parquet(f"{OUT}/financials_pit.parquet")
     spl = pd.read_parquet(f"{OUT}/splits.parquet") if os.path.exists(f"{OUT}/splits.parquet") \
         else None
+    fac_path = f"{OUT}/factors.parquet"
+    factors = pd.read_parquet(fac_path) if os.path.exists(fac_path) else None
     fin_syms = set(fin.symbol)
     results, table, notes = {}, [], []
     for uni, g in df.groupby("universe"):
@@ -654,19 +772,28 @@ def run_pit(start):
         if n_us >= n_in:
             fp["value"] = sleeve(fp, US_VALUE, 2)
             fp["quality"] = sleeve(fp, US_QUALITY, 2)
-            comps = list(US_VALUE) + list(US_QUALITY)
+            # EV-17 candidate composite v2: value + profitability (gpa) + investment (asset_growth) + 12-1 mom
+            fp["composite_v2"] = sleeve(
+                {"value": fp["value"], "gpa": fp["gpa"], "asset_growth": fp["asset_growth"],
+                 "ret_12_1": sig["ret_12_1"].loc[me]},
+                {"value": True, "gpa": True, "asset_growth": True, "ret_12_1": True}, 3)
+            comps = list(US_VALUE) + list(US_QUALITY) + list(EV10_14) + ["composite_v2"]
         else:
             fp["value"] = sleeve(fp, IN_VALUE, 1)
             fp["quality"] = sleeve(fp, IN_QUALITY, 1)
-            comps = list(IN_VALUE) + list(IN_QUALITY)
+            fp["composite_v2"] = sleeve(
+                {"value": fp["value"], "quality": fp["quality"], "ret_12_1": sig["ret_12_1"].loc[me]},
+                {"value": True, "quality": True, "ret_12_1": True}, 2)
+            comps = list(IN_VALUE) + list(IN_QUALITY) + ["composite_v2"]
         notes.append(f"{uni}: {n_us} EDGAR / {n_in} NSE symbols with facts; "
                      f"{'point-in-time' if member is not None else 'TODAY’S (biased)'} membership")
         price_ctrl = {c: sig[c].loc[me] for c in EXISTING}
         cost = COST.get(uni, 0.003)
+        mkt = market_of(uni)
         for name in ["sue", "value", "quality"] + comps:
             m = evaluate(fp[name], fwd, liq, price_ctrl, cost, member_me=member)
-            sm = summarize(m)
-            if name in ("sue", "value", "quality") and sm:
+            sm = summarize(m, factors=factors, market=mkt)
+            if name in ("sue", "value", "quality", "composite_v2") and sm:
                 full = dict(price_ctrl, **{k: fp[k] for k in ("sue", "value", "quality")
                                            if k != name})
                 sm["fm_t_full"] = summarize(evaluate(fp[name], fwd, liq, full, cost,
@@ -704,8 +831,8 @@ def report_pit(results, table, notes, start):
          "SP400/SP600 use today's constituents (biased).", ""]
     L += [f"- {n}" for n in notes] + [""]
     L += ["| signal | universe | verdict (this universe) | months | names | IC | NW t | IC 1st/2nd half | "
-          "Q5−Q1 /yr | net /yr | turnover | FM t | FM t full |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+          "Q5−Q1 /yr | net /yr | turnover | FM t | FM t full | α /yr | α t |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, per in results.items():
         for uni, s in per.items():
             if not s:
@@ -713,17 +840,21 @@ def report_pit(results, table, notes, start):
             v, crit = verdict({uni: s})
             fails = ", ".join(k for k, ok in crit.items() if not ok) or "—"
             full = s.get("fm_t_full", np.nan)
+            aa = s.get("alpha_ann", np.nan)
+            at = s.get("alpha_t_nw", np.nan)
             L.append(f"| {name} | {uni} | **{v}** ({'fails ' + fails if v == 'FAIL' else 'all 4'}) | "
                      f"{s['months']} | {s['names']} | {s['ic_mean']:.3f} | {s['ic_t_nw']:.1f} | "
                      f"{s['ic_h1']:.3f}/{s['ic_h2']:.3f} | {s['spread_ann']:.1%} | {s['net_ann']:.1%} | "
                      f"{s['turnover']:.0%} | {s['fm_t_nw']:.1f} | "
-                     f"{'' if pd.isna(full) else f'{full:.1f}'} |")
+                     f"{'' if pd.isna(full) else f'{full:.1f}'} | "
+                     f"{'' if pd.isna(aa) else f'{aa:.1%}'} | "
+                     f"{'' if pd.isna(at) else f'{at:.1f}'} |")
         flag = {u: s for u, s in per.items() if u in PIT_FLAGSHIP and s}
         if flag:
             v, crit = verdict(flag)
             L.append(f"| {name} | **flagship {'+'.join(flag)}** | **{v}** · "
                      f"{' · '.join(k + (' ✓' if ok else ' ✗') for k, ok in crit.items())} "
-                     "| | | | | | | | | | |")
+                     "| | | | | | | | | | | | |")
     path = f"{OUT}/report-ev19-20-{today}.md"
     open(path, "w").write("\n".join(L) + "\n")
     print(path)

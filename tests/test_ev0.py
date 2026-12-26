@@ -347,5 +347,104 @@ class G21Signals(unittest.TestCase):
         self.assertEqual(st.avail.iloc[0], D("2021-02-25"))
 
 
+class FactorAlphaTest(unittest.TestCase):
+    """G-20: factor_returns regression (US FF5+MOM / IN IIM-A 4F) with Newey-West SE."""
+
+    @staticmethod
+    def _make_factors(months=120, market="US", seed=21):
+        rng = np.random.default_rng(seed)
+        cols = ev0.FACTOR_COLS[market]
+        idx = pd.date_range("2015-01-31", periods=months, freq="ME")
+        rows = []
+        data = {}
+        for c in cols:
+            v = rng.normal(0.004, 0.03, months)
+            data[c] = v
+            for d, x in zip(idx, v):
+                rows.append({"market": market, "factor": c, "d": d, "value": x})
+        return pd.DataFrame(rows), pd.DataFrame(data, index=idx)
+
+    def test_pure_factor_exposure_has_zero_alpha(self):
+        fac_df, fw = self._make_factors(120, "US", seed=21)
+        # Signal month-end t predicts return realized in month t+1 -> shift index back 1M
+        sig_idx = fw.index - pd.offsets.MonthEnd(1)
+        spread = pd.Series(0.5 * fw["HML"].values + 0.8 * fw["MOM"].values, index=sig_idx)
+        a_ann, a_t, r2 = ev0.factor_alpha(spread, fac_df, "US")
+        self.assertAlmostEqual(a_ann, 0.0, places=6)
+        self.assertGreater(r2, 0.99)
+
+    def test_planted_positive_alpha_detected(self):
+        fac_df, fw = self._make_factors(120, "IN", seed=22)
+        rng = np.random.default_rng(23)
+        sig_idx = fw.index - pd.offsets.MonthEnd(1)
+        spread = pd.Series(0.01 + 0.6 * fw["MOM"].values + rng.normal(0, 0.005, len(fw)),
+                           index=sig_idx)
+        a_ann, a_t, r2 = ev0.factor_alpha(spread, fac_df, "IN")
+        self.assertGreater(a_ann, 0.08)   # ~12% annualized
+        self.assertGreater(a_t, 5.0)
+        self.assertGreater(r2, 0.8)
+
+    def test_insufficient_overlap_returns_nan(self):
+        fac_df, fw = self._make_factors(12, "US", seed=24)
+        spread = pd.Series(np.zeros(12), index=fw.index - pd.offsets.MonthEnd(1))
+        a_ann, a_t, r2 = ev0.factor_alpha(spread, fac_df, "US")
+        self.assertTrue(np.isnan(a_ann) and np.isnan(a_t) and np.isnan(r2))
+        self.assertEqual(ev0.market_of("SP500"), "US")
+        self.assertEqual(ev0.market_of("NIFTY500"), "IN")
+
+
+class EV10To14Test(unittest.TestCase):
+    """EV-10..14 signals in fundamental_panels(): point-in-time & sign conventions."""
+
+    def test_ev10_14_panels_computed_with_expected_signs(self):
+        # Two US firms over 9 quarters:
+        # Firm A: high GP/A, low asset growth (0%), negative accruals (OCF > NI), buybacks (-10% sh)
+        # Firm B: low GP/A, high asset growth (+50%), positive accruals (NI > OCF), dilution (+20% sh)
+        rows = []
+        pes = pd.date_range("2018-03-31", periods=9, freq="QE")
+        for sym, gp, ni, ocf, ta0, ta_g, sh0, sh_g in (
+            ("A", 50.0, 20.0, 28.0, 200.0, 1.00, 10.0, 0.90),
+            ("B", 15.0, 20.0, 5.0, 200.0, 1.50, 10.0, 1.20),
+        ):
+            sym_rows = []
+            for i, pe in enumerate(pes):
+                f = (pe + pd.Timedelta(days=30)).date().isoformat()
+                pe_s = pe.date().isoformat()
+                yr = i // 4
+                ta = ta0 * (ta_g ** yr)
+                sh = sh0 * (sh_g ** yr)
+                sym_rows += [
+                    ("gross_profit", pe_s, 91, f, gp),
+                    ("operating_income", pe_s, 91, f, gp * 0.6),
+                    ("net_income", pe_s, 91, f, ni),
+                    ("total_revenue", pe_s, 91, f, 100.0),
+                    ("ocf", pe_s, 91, f, ocf),
+                    ("capex", pe_s, 91, f, 5.0),
+                    ("eps", pe_s, 91, f, ni / sh),
+                    ("shareholder_equity", pe_s, 0, f, 100.0),
+                    ("total_debt", pe_s, 0, f, 40.0),
+                    ("total_assets", pe_s, 0, f, ta),
+                    ("current_assets", pe_s, 0, f, 80.0),
+                    ("current_liabilities", pe_s, 0, f, 40.0),
+                    ("shares_outstanding", pe_s, 0, f, sh),
+                ]
+            rows.append(facts(sym_rows, sym))
+        fin = pd.concat(rows, ignore_index=True)
+        me = pd.date_range("2019-05-31", "2020-05-31", freq="ME")
+        syms = pd.Index(["A", "B"])
+        close = pd.DataFrame({"A": 50.0, "B": 50.0}, index=me)
+        fp, _ = ev0.fundamental_panels(fin, None, me, syms, close)
+        last = me[-1]
+        for k in ev0.EV10_14:
+            self.assertIn(k, fp)
+        # Higher = better for every EV-10..14 signal
+        self.assertGreater(fp["gpa"].loc[last, "A"], fp["gpa"].loc[last, "B"])
+        self.assertGreater(fp["op_prof"].loc[last, "A"], fp["op_prof"].loc[last, "B"])
+        self.assertGreater(fp["asset_growth"].loc[last, "A"], fp["asset_growth"].loc[last, "B"])
+        self.assertGreater(fp["accruals"].loc[last, "A"], fp["accruals"].loc[last, "B"])
+        self.assertGreater(fp["share_issuance"].loc[last, "A"], fp["share_issuance"].loc[last, "B"])
+        self.assertGreater(fp["f_score"].loc[last, "A"], fp["f_score"].loc[last, "B"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

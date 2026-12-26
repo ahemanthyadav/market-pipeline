@@ -1317,3 +1317,25 @@ data:
         ALTER TABLE public.headline_embeddings ALTER COLUMN embedding TYPE vector(1024);
       END IF;
     END $$;
+  31-backup-role.sql: |
+    -- OS-8 (2026-12-26): least-privilege backup role for pg_dump (PG14+ pg_read_all_data).
+    -- Created NOLOGIN here (no secret in git); LOGIN + password are set out-of-band in
+    -- Secret pg-backup-ro (docs/backup-restore-runbook.md). Restore stays superuser.
+    -- Also granted INSERT on job_runs so pg-backup records its own heartbeat row.
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pg_backup_ro') THEN
+        CREATE ROLE pg_backup_ro NOLOGIN;
+      END IF;
+    END $$;
+    GRANT CONNECT ON DATABASE postgres TO pg_backup_ro;
+    GRANT pg_read_all_data TO pg_backup_ro;
+    GRANT USAGE ON SCHEMA public TO pg_backup_ro;
+    GRANT INSERT ON public.job_runs TO pg_backup_ro;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pg_backup_ro;
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_database WHERE datname = 'litellm') THEN
+        EXECUTE 'GRANT CONNECT ON DATABASE litellm TO pg_backup_ro';
+      END IF;
+    END $$;
