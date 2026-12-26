@@ -5,26 +5,27 @@ A daily market-data platform for Indian + global markets running on a 5-node k3s
 ## Architecture
 
 ```
-External Sources (Yahoo Finance, NSE API, FRED, RSS, RBI, SEC EDGAR, OpenBB, SDMX)
+External Sources (Yahoo Finance, NSE API, FRED, RSS, RBI, SEC EDGAR, OpenBB)
         │
         ▼
-k3s CronJobs (47 jobs in manifests, namespace market-data) — Pacific / IST schedules
-  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion (data:v18, light:v3), screener, valuation, ML-1/ML-3
-  ├── TX2 (gpu taint): sentiment-scorer (FinBERT), headline-ner
-  └── minipc (amd64, CriticalAddonsOnly toleration): 9 OpenBB SDK fetchers (openbb:v2)
+k3s CronJobs (46 CronJobs in manifests, namespace market-data) — Pacific / IST schedules
+  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion (data:v22, light:v5), Rust pure-DB jobs (rust:v3), screener, valuation, ML-1/ML-3
+  ├── TX2 (gpu taint): sentiment-scorer (ml:v3, FinBERT), headline-ner (light:v5)
+  └── minipc (amd64, CriticalAddonsOnly toleration): 9 OpenBB SDK fetchers (openbb:v3)
         │
         ▼
-TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
+TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain, schema keys through 34, pg_stat_statements)
         │
-        ├──▶ Grafana v12 (minipc, tailnet-only, 11 provisioned dashboards, alert rules)
-        ├──▶ openbb-api (minipc, :6900, ClusterIP — backs Telegram /openbb)
-        ├──▶ marketview (pi1, v17, FastAPI explorer + Kronos overlay)
-        ├──▶ Telegram Bot (pi1, v56, morning digest + two-way commands + /openbb + /kronos)
+        ├──▶ Grafana v12 (minipc, tailnet-only, 17 provisioned dashboards: TimescaleDB + Prometheus + Loki, alert rules)
+        ├──▶ Observability: llm-prometheus (tx2, /mnt/tx2-ssd/prometheus-data), Loki (minipc, 3.1.0), Fluent Bit DaemonSet (5/5), Alertmanager (pi3)
+        ├──▶ openbb-api (minipc, :6900, openbb:v3, ClusterIP — backs Telegram /openbb)
+        ├──▶ marketview (pi1, v18, tailnet-exposed, FastAPI explorer + Kronos overlay)
+        ├──▶ Telegram Bot (pi1, v58, morning digest + two-way commands + /openbb + /kronos)
         └──▶ pg-backup (daily pg_dump to pi3 SSD, 7-day retention)
 ```
 
 **Key design principles:**
-- **No container registry** — `arm64` images built natively on TX2 (`marketdata-data`, `marketdata-light`, `marketdata-ml`, `telegram-digest`, `marketview`); `amd64` OpenBB image (`local/marketdata-openbb:v2`) built on `amd64` with `openbb-build` pre-baked and imported onto `minipc`; all `imagePullPolicy: Never`
+- **No container registry** — `arm64` images built natively on TX2 (`marketdata-data`, `marketdata-light`, `marketdata-rust` under `rust/marketdata-rust/` per ADR 0034, `marketdata-ml`, `telegram-digest`, `marketview`); `amd64` OpenBB image (`local/marketdata-openbb:v3`) built on `amd64` with `openbb-build` pre-baked and imported onto `minipc`; all `imagePullPolicy: Never`
 - **Idempotent writers** — DELETE+INSERT own `(key, ts)` rows; unique indexes enforce no duplicates
 - **`stock_prices.ts = 00:00 UTC`** — all price timestamps are trade-date midnight UTC
 - **Own `adj_close`** — total-return close (close × dividend adjustments), never Yahoo's `Adj Close`
@@ -47,11 +48,11 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain)
 
 | Node | Hardware | Role |
 |------|----------|------|
-| `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana + `openbb-api` (`:6900`) + `kube-state-metrics` (`llm` ns) + 9 `local/marketdata-openbb:v2` CronJobs; Kronos ONNX (`:8081`); `k3s-watchdog.sh` (`*/2`) |
-| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v56`), `marketview` (`v17`) (pinned); floating ingestion |
+| `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana (17 dashboards) + `loki` (`grafana/loki:3.1.0`) + `openbb-api` (`:6900`, `openbb:v3`) + `kube-state-metrics` (`llm` ns) + 9 `local/marketdata-openbb:v3` CronJobs; Kronos ONNX (`:8081`); `k3s-watchdog.sh` (`*/2`) |
+| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v58`), `marketview` (`v18`, tailnet-exposed) (pinned); floating ingestion |
 | `pi2` | Pi 3 B+, 1 GB | CPU ingestion worker |
-| `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager`, `llm-prometheus` (pinned); floating ingestion |
-| `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB, sentiment, NER, LLM gateway, `arm64` image builds |
+| `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager` (pinned); floating ingestion |
+| `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB (`pg_stat_statements`), `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`), sentiment, NER, LLM gateway, `arm64` image builds |
 | `orin1` | Orin Nano, 8 GB, GPU | Standalone STT voice (`:8000`, removed from k3s 2026-12-14) |
 | `orin2` | Orin Nano, 8 GB, GPU | Standalone TTS voice (`:8001`, removed from k3s 2026-12-14) |
 | `pi0` | Pi 1 B+, 512 MB | Pi-hole DNS, out-of-cluster watcher (`nodewatch.sh`) |
@@ -131,17 +132,26 @@ Restore drill documented in [backup-restore-runbook.md](docs/backup-restore-runb
 
 ## Documentation
 
+Complete index of all 30 docs, 35 ADRs, root/hardware/rust docs, and 35 `.opencode/` specs: **[docs/README.md](docs/README.md)**.
+
 | Doc | Purpose |
 |-----|---------|
+| [docs/README.md](docs/README.md) | Complete documentation index (all repo docs, ADRs, `.opencode/` specs) |
+| [docs/adr/README.md](docs/adr/README.md) | All 35 Architecture Decision Records (`0001`–`0034`, two `0033` entries) |
 | [market-data-architecture.md](docs/market-data-architecture.md) | Canonical architecture (this repo's source of truth) |
 | [system-architecture-visual.md](docs/system-architecture-visual.md) | Mermaid diagrams (deployment, temporal, data flow, ER) |
 | [market-data-pipeline-operations-manual.md](docs/market-data-pipeline-operations-manual.md) | Runbooks, copy-paste commands, failure runbook |
 | [deployment-guide.md](docs/deployment-guide.md) | Image rebuild + apply + validate workflow |
+| [backup-restore-runbook.md](docs/backup-restore-runbook.md) | TimescaleDB & k3s control-plane backup/restore map |
+| [database-contract.md](docs/database-contract.md) | Published `v_*` contract views, schema-change process, role matrix |
 | [node-roles.md](docs/node-roles.md) | Per-node responsibilities, blast radius |
-| [data-gaps.md](docs/data-gaps.md) | Known data gaps, status, priority |
+| [market-data-telegram-bot.md](docs/market-data-telegram-bot.md) | Telegram bot, digest, alerts, and two-way commands as built |
+| [evidence-based-signals-roadmap.md](docs/evidence-based-signals-roadmap.md) | Research-backed signals & EV-0 acceptance gates |
+| [data-gaps.md](docs/data-gaps.md) | Known data gaps (`DG-01…DG-20`), status, priority |
 | [pending-tasks.md](docs/pending-tasks.md) | Single task tracker |
-| [data-foundations-schema-draft-2026-10-10.md](docs/data-foundations-schema-draft-2026-10-10.md) | Original schema design |
-| [data-gaps.md](docs/data-gaps.md) | Data gaps inventory |
+| [rust/README.md](rust/README.md) | Unified Rust pure-DB Pi jobs crate (`local/marketdata-rust:v3`, ADR 0034) |
+| [hardware/CONTROL-PLANE-MIGRATION.md](hardware/CONTROL-PLANE-MIGRATION.md) | Control-plane migration runbook (`pi2` → N100 bare-metal `minipc`) |
+| [AGENTS.md](AGENTS.md) | Binding agent ground rules, invariants, DB access, docs discipline |
 
 ## Contributing
 

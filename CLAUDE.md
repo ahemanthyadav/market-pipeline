@@ -34,9 +34,9 @@ There is no build step on the workstation. Images are built **on the TX2 node** 
 
 ## Architecture (the big picture)
 
-**Data flow:** 36 CronJobs → TimescaleDB (`timescaledb-0` StatefulSet on the TX2 SSD, Retain PV) → Grafana, the Telegram bot/digest, and marketview (a sibling repo). Everything runs in the `market-data` namespace. The k3s cluster has 5 nodes: pi1, pi2 (uncordoned plain worker, ex-control-plane), pi3, tx2. pi0 is DNS only and not a node. Orins run voice-services standalone (no k3s). Who runs what, and the decided-but-not-applied target layout: `docs/node-roles.md` (§1 live, §1b target).
+**Data flow:** 46 CronJobs → TimescaleDB (`timescaledb-0` StatefulSet on the TX2 SSD, Retain PV) → Grafana, the Telegram bot/digest, and marketview (a sibling repo). Everything runs in the `market-data` namespace. The k3s cluster has 5 nodes: `minipc` (N100 bare-metal control plane, amd64, tainted `CriticalAddonsOnly=true:NoExecute`), `pi1`, `pi2` (uncordoned plain worker, ex-control-plane), `pi3`, and `tx2`. `pi0` is DNS only and not a node. Orins run voice-services standalone (no k3s). Who runs what, and the decided-but-not-applied target layout: `docs/node-roles.md` (§1 live, §1b target).
 
-**Images: a few shared images, not one per feed.** Code lives where it belongs (`manifests/ingestion/<feed>/`, `manifests/stock-screener/scripts/`, `manifests/ml/`, `manifests/_common/`, `ops-tools/ml*.py`). It is packaged into shared images defined under `manifests/images/{data,light,ml}/`, plus `manifests/telegram/` (`local/telegram-digest`, which serves the bot Deployment and the digest/alerts CronJobs).
+**Images: a few shared images, not one per feed.** Code lives where it belongs (`manifests/ingestion/<feed>/`, `manifests/stock-screener/scripts/`, `manifests/ml/`, `manifests/_common/`, `ops-tools/ml*.py`, `rust/marketdata-rust/`). It is packaged into shared images defined under `manifests/images/{data,light,ml}/`, `rust/marketdata-rust/` (`local/marketdata-rust`, 5 heavy pure-DB Pi jobs per ADR 0034), `manifests/images/openbb/` (`local/marketdata-openbb`, amd64 on `minipc`), plus `manifests/telegram/` (`local/telegram-digest`, which serves the bot Deployment and the digest/alerts CronJobs).
 - Each CronJob selects its script with `command: ["python", "<script>.py"]`.
 - **The build context is assembled from the Dockerfile's COPY list.** Every COPY'd basename must resolve to exactly one tracked file anywhere in the repo, so script names must stay unique repo-wide.
 - Shared helpers (`_common/mdjob.py` connect/write_window/job_run, `_common/sessions.py` exchange calendars) are copied in, not imported across directories.
@@ -66,7 +66,7 @@ There is no build step on the workstation. Images are built **on the TX2 node** 
 - `docs/README.md` indexes every doc with a read/update-when table.
 - `docs/pending-tasks.md` is the single task tracker; mark items ✅ with a date and update the owning doc in the same session.
 - `ops-tools/workloads.py --check` mechanically enforces doc/manifest agreement.
-- Long-lived decisions go in `docs/adr/` (33 ADRs; load-bearing ones are listed in AGENTS.md).
+- Long-lived decisions go in `docs/adr/` (35 ADRs, 0001–0034 with two 0033 entries; index in `docs/adr/README.md`; load-bearing ones are listed in AGENTS.md).
 
 **Ops tooling** (`ops-tools/`):
 - `runcmd.py`/`getfile.py`/`putfile.py` SSH helpers resolve node aliases from gitignored `.hosts.env` and credentials from `.secrets.env` via `@@KEY@@` tokens. Never put real IPs or passwords on a command line or in tracked files.
