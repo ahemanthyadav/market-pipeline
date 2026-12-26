@@ -26,25 +26,28 @@ the list so nobody assumes it was overlooked.
 
 ### DG-01 — India historical index membership (the biggest open gap)
 
-**Tables:** `universe_constituents` (NIFTY500 / NIFTYMICROCAP250), `index_membership` (India slice missing)
+**Tables:** `universe_constituents` (NIFTY500 / NIFTYMICROCAP250), `index_membership` (India pre-2026-10 slice missing)
 
-**State:** US side is complete — `membership_history.py` rebuilds point-in-time S&P 500 intervals from
-Wikipedia's constituents + changes tables (891 intervals, drift 0, comprehensive ~2012→, selected
-to 1976). India side does not exist.
+**State (updated 2026-12-26):** US side is complete — `membership_history.py` rebuilds point-in-time
+S&P 500 intervals from Wikipedia (891 intervals, drift 0, comprehensive ~2012→, selected to 1976).
+India loader `manifests/stock-screener/scripts/nifty_membership.py` is shipped, tested, and seeded
+live from `ind_nifty500list.csv` + weekly `universe_membership_snapshots` (**502** `NIFTY500`
+intervals, `dangling=0`, `drift=4`, covering 2026-10-18→). Pre-2026-10 historical intervals still
+require NSE's semi-annual reconstitution circulars.
 
 **Root cause:** NSE reconstitution circulars are unstructured PDFs scattered across press pages.
 No bulk machine-readable source identified (ADR 0025 evaluated S&P DJI press releases, CRSP/
 Compustat (paid), scraping — all rejected or unaffordable for a homelab).
 
-**Consequence:** India backtests (EV-0-style signal testing) suffer survivorship bias — identical to
-the US problem before EV-1. `universe_membership_snapshots` accrues forward from 2026-10-18 only,
-so the India *past* cannot be reconstructed.
+**Consequence:** Multi-year India EV-0 signal backtests still carry survivorship bias prior to
+2026-10-18 until pre-2026-10 reconstitution circulars (and exited-symbol `stock_prices` bars) are
+loaded.
 
-**Status:** 🔶 Open — ~1 session for India (NSE PDF parsing). Tracked in `pending-tasks.md` §1
-project row ("EV-1 historical index membership — India half deferred").
+**Status:** 🔶 Open (pre-2026-10 backfill) — runbook documented in ADR 0025 Amendment (2026-12-26);
+tracked in `pending-tasks.md` ("EV-1 India historical membership").
 
 **Source:** `docs/adr/0025-historical-index-membership-from-wikipedia.md`,
-`docs/pending-tasks.md` §1 project table.
+`docs/pending-tasks.md` §0/§1.
 
 ---
 
