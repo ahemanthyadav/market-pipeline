@@ -117,7 +117,7 @@ Major implementation commit `826fa8e` qa(data-quality): implement OS-1..OS-16, p
 - First scheduled proof: 03:00/03:30 runs on 2026-11-27.
 
 ### Restore drill
-- **Rehearsed 2026-11-26**: `k3s-cp-backup-2026-11-27.tar.gz` (1,879 kine rows, sha256 verified) restored into throwaway `rancher/k3s:v1.36.4-k3s1` container on Docker `--internal` network (no LAN route), `--disable-agent`. API served 2 s after start; all 7 nodes listed; `market-data` objects equal to live (47 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); server CA fingerprint = live cluster's. Lesson: on a different host, delete `server/tls/dynamic-cert.json` before starting (cached serving cert lists only old addresses). Container/volumes/network/secrets destroyed afterwards.
+- **Rehearsed 2026-11-26**: `k3s-cp-backup-2026-11-27.tar.gz` (1,879 kine rows, sha256 verified) restored into throwaway `rancher/k3s:v1.36.4-k3s1` container on Docker `--internal` network (no LAN route), `--disable-agent`. API served 2 s after start; all 7 nodes listed; `market-data` objects equal to live (45 CronJobs, 5 Deployments, 1 StatefulSet, 9 Secrets, 6 ConfigMaps, 1 PVC); server CA fingerprint = live cluster's. Lesson: on a different host, delete `server/tls/dynamic-cert.json` before starting (cached serving cert lists only old addresses). Container/volumes/network/secrets destroyed afterwards.
 - **OS-7 TX2-loss restore rehearsal** (workstation): 578 MB dump restored into network-less `timescale/timescaledb:2.30.1-pg16` container in 80 s (pg_restore 72 s); 19 hypertables, 642 chunks; seven tables compared with live, all identical. Only errors: 714 GRANTs to roles a bare server lacks.
 - Restore drill cadence: quarterly (`restore-drill-job.yaml`), after any schema/backup change.
 
@@ -281,7 +281,7 @@ Read-only web explorer on pi1 (`local/marketview:v16`, `imagePullPolicy: Never`,
 12. **Grafana FII/sentiment re-tune** — ~2026-12, needs 60 days history (only ~8 FII days exist).
 13. **Yearly chunk merge** — Jan 2027 for 2026 chunks.
 14. **Quarterly restore drill** (`restore-drill-job.yaml`).
-15. **Daily `/health` checklist** — 47 CronJobs, `pipeline_heartbeat` 16/16 fresh.
+15. **Daily `/health` checklist** — 45 CronJobs, `pipeline_heartbeat` 16/16 fresh.
 16. **Monthly (1st)** — fdi-watch DPIIT links → 5-min manual INSERT.
 17. **After any TX2 apt work** — re-verify iptables wrappers. **eMMC >85%** — prune TX2 docker cruft.
 

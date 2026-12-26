@@ -7,7 +7,7 @@
 > IP addresses.
 >
 > **What this guide is not:** a multi-tenant SaaS product spec. This is a
-> single-owner lab deployment: one TimescaleDB instance, 47 CronJobs, a Telegram
+> single-owner lab deployment: one TimescaleDB instance, 45 CronJobs, a Telegram
 > bot, Grafana, and (optionally) a marketview web explorer. "SaaS" here means
 > "run it like a service you operate daily," not "sell access to it."
 
@@ -78,7 +78,7 @@ cp .hosts.env.example .hosts.env              # fill in node/tailnet aliases
 kubectl get nodes
 # expect: pi0 NotReady (not a k8s node), pi1/pi2/pi3 Ready, minipc/k3s-cp Ready + tainted (control plane), tx2 Ready + tainted,
 #         orin1 Ready + tainted (gpu=orin), orin2 Ready + tainted (gpu=orin)
-kubectl -n market-data get cronjobs           # 47 CronJobs expected; none suspended (verified 2026-11-15)
+kubectl -n market-data get cronjobs           # 45 CronJobs expected; none suspended (verified 2026-11-15)
 ```
 
 If a node isn't Ready, see ops manual §8 before proceeding.

@@ -193,4 +193,4 @@ give it limits (e.g. 128Mi request / 384Mi limit) and pin it off the Pis.
 | F12 | Return/report `rows_written` from `run_main` scripts | ✅ implemented (`mdjob.set_rows_written` + tuple return) + live (`fiidii` 2, `fx` 10, `factors` 7,733) | `manifests/_common/mdjob.py` |
 | F13 | Image drift (`v14`/`v15` live vs `v17` manifests) | ✅ resolved — all 23 data CronJobs live on `v18`, all 11 light CronJobs on `v3`, 9 OpenBB on `openbb:v2` | — |
 
-Gates run 2026-12-25: `python3 ops-tools/workloads.py --check` (`47 CronJobs, 8 always-on workloads`, 0 drift) and `bash tests/run-all.sh` all green.
+Gates run 2026-12-25: `python3 ops-tools/workloads.py --check` (`45 CronJobs, 8 always-on workloads`, 0 drift) and `bash tests/run-all.sh` all green.

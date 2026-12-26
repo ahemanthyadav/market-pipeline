@@ -2,7 +2,7 @@
 
 > **Purpose:** one place that answers "what does each machine do, what breaks if it dies, and what must I
 > never do to it". Detail stays in the linked docs; this file is the index per node.
-> **Last verified: 2026-12-25** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2 Ready against k3s-cp (kubelet memory protection F6 active on pi1/pi2/pi3). Orins removed from k3s 2026-12-14; run voice-services standalone (no k3s). **47 CronJobs** in manifests and live cluster (23 on `data:v18` with `sdmx-fetcher` + `edgar-fetcher` suspended pending import debugging, 11 on `light:v3`, 9 OpenBB on `minipc` via `local/marketdata-openbb:v2`, 2 on `telegram-digest:v56`, `sentiment-scorer`, `pg-backup`). `openbb-api` (`:6900`) and `kube-state-metrics` (`llm` ns) run pinned on `minipc`.
+> **Last verified: 2026-12-25** — live `kubectl`: k3s-cp (N100, bare metal; node `minipc`) is the control plane (tainted `CriticalAddonsOnly=true:NoExecute`); workers pi1/pi2/pi3/tx2 Ready against k3s-cp (kubelet memory protection F6 active on pi1/pi2/pi3). Orins removed from k3s 2026-12-14; run voice-services standalone (no k3s). **45 CronJobs** in manifests and live cluster, 0 suspended (21 on `data:v19` after deleting `sdmx-fetcher` + `edgar-fetcher` and adding ECB/BoE/BoJ rates to `rates-fetcher`, 11 on `light:v3`, 9 OpenBB on `minipc` via `local/marketdata-openbb:v2`, 2 on `telegram-digest:v56`, `sentiment-scorer`, `pg-backup`). `openbb-api` (`:6900`) and `kube-state-metrics` (`llm` ns) run pinned on `minipc`.
 > **2026-12-22 workload rebalance:** Grafana moved pi3 → minipc/N100; Telegram bot moved pi2 → pi1; alertmanager + llm-prometheus moved pi2 → pi3; NVIDIA device plugin daemonset removed (Pi 3s have no GPU). Persistent journald enabled on pi1/pi2/pi3. Cluster ping monitor runs every 5 min on minipc with Telegram alerts to the owner chat.
 > **TX2:** root disk cleaned 95% → 87% (2026-12-22). k3s-agent manually stopped 18:29 EST during disk cleanup, restarted 18:37 EST; node Ready again.
 > **pi1/pi3:** both recovered from Dec 21 brownout/outage; loads now 0.32 / 0.52 (down from 16–20 crash levels). PSU replacement **declined by user** — brownout risk remains if load climbs.
@@ -228,12 +228,12 @@ names only — the prediction scorecard recorded **0 Indian snapshots** (662 a d
 Pacific (`manifests/_common/sessions.py`); **do not move a price-writer schedule into another market's pre-open
 without re-testing that market's latest bar.**
 
-**47 CronJobs in `manifests/` and live cluster (2026-12-25):** 45 active + 2 suspended (`sdmx-fetcher` and `edgar-fetcher` suspended live after 120 s canary timeout on `data:v18` pending library import debugging; `nse-fundamentals` unsuspended since 2026-11-15).
+**45 CronJobs in `manifests/` and live cluster (2026-12-25):** all 45 active, 0 suspended (`sdmx-fetcher` and `edgar-fetcher` deleted live + in repo 2026-12-25; ECB/BoE/BoJ rates added to `rates-fetcher` on `data:v19`; `nse-fundamentals` unsuspended since 2026-11-15).
 
 ### 3.1 Kubernetes CronJobs — which node runs each
 
 A CronJob is *pinned* when its manifest has a `nodeSelector`; otherwise it floats and the scheduler picks a worker that
-has the image. **14 pinned + 33 floating = 47 CronJobs in `manifests/`.** Images are node-local (`imagePullPolicy: Never`, no registry — AGENTS.md
+has the image. **14 pinned + 31 floating = 45 CronJobs in `manifests/`.** Images are node-local (`imagePullPolicy: Never`, no registry — AGENTS.md
 rule 6), so a floating job only works on a node that has imported its image.
 
 | Node | CronJobs it runs | How |
@@ -243,7 +243,7 @@ rule 6), so a floating job only works on a node that has imported its image.
 | **pi1** | `telegram-digest` `0 8 * * *` (IST), `telegram-alerts` `45 2 * * *` | pinned (`pi1`) |
 | **k3s-cp (`minipc`)** | 9 OpenBB CronJobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) | pinned (`kubernetes.io/hostname: minipc` + `CriticalAddonsOnly` toleration; `local/marketdata-openbb:v2`, amd64, 512Mi/2Gi) |
 | **orin1 / orin2** | none | **Removed from k3s** (2026-12-14); now standalone systemd + Docker voice services |
-| **pi1 or pi3 or pi2** | the 34 floating jobs (`arm64`) | valid landing zones (image must be imported) — floating work runs on pi1/pi2/pi3 only |
+| **pi1 or pi3 or pi2** | the 31 floating jobs (`arm64`) | valid landing zones (image must be imported) — floating work runs on pi1/pi2/pi3 only |
 | **pi0** | none | not a k3s node |
 
 Pinned jobs, last scheduled (UTC, 2026-11-16): sentiment-scorer 08:15 · headline-ner 08:45 · pg-backup 09:30
@@ -332,7 +332,7 @@ scheduled); fixed that day on all five (ADR 0011 amendment).
   workers pi1/pi2/pi3/tx2 Ready against k3s-cp; orin1/orin2 **removed from k3s (2026-12-14)**, standalone systemd+Docker voice services;
   pi0 up (not a k3s node).
   Versions: server k3s-cp v1.37.2+k3s1; agents pi1/pi2/pi3 v1.37.2; tx2 pinned v1.35.3+k3s1 (cgroup v1).
-- **CronJobs (47 CronJobs in `manifests/` and live cluster):** 45 active + 2 suspended (`sdmx-fetcher` and `edgar-fetcher` suspended pending import debugging); all 23 data jobs on `local/marketdata-data:v18`, all 11 light jobs on `local/marketdata-light:v3`, **9 OpenBB jobs live on `minipc`** (`local/marketdata-openbb:v2`, 9/9 live canaries passed 2026-12-25), 2 telegram jobs on `local/telegram-digest:v56`, `sentiment-scorer` (`ml:v2`), `pg-backup`.
+- **CronJobs (45 CronJobs in `manifests/` and live cluster):** all 45 active, 0 suspended (`sdmx-fetcher` and `edgar-fetcher` deleted 2026-12-25); all 21 data jobs on `local/marketdata-data:v19`, all 11 light jobs on `local/marketdata-light:v3`, **9 OpenBB jobs live on `minipc`** (`local/marketdata-openbb:v2`, 9/9 live canaries passed 2026-12-25), 2 telegram jobs on `local/telegram-digest:v56`, `sentiment-scorer` (`ml:v2`), `pg-backup`.
 - **Running always-on pods:** `timescaledb-0` (tx2), `grafana` (`grafana/grafana:12.2.0`, minipc), `openbb-api` (`local/marketdata-openbb:v2`, minipc `:6900`), `kube-state-metrics` (minipc, ns `llm`), `telegram-bot` (`local/telegram-digest:v56`, pi1), `marketview` (`local/marketview:v17`, pi1),
   `llm-gateway` (tx2, ns `llm`), `alertmanager` (pi3, ns `llm`), `llm-prometheus` (pi3, ns `llm`), `llm-node-exporter` (5/5, ns `llm`).
 - **2026-12-24 incident closed (except owner F7 `velero/minio`):** `fetch-data` deleted live, Pi kubelet memory protection (F6) active on `pi1`/`pi2`/`pi3`, fresh DB dump (`marketdata-2026-12-25.dump`, 612 MB) and k3s backup landed, news/sentiment chain fresh (`2026-12-25`) — see `incident-2026-12-24-fetch-data-memory-cascade.md`.

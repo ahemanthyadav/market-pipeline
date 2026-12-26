@@ -402,15 +402,25 @@ class FxYields(Base):
 class Rates(Base):
     ROWS = {
         ("interest_rates", "DFF"): (TS, 4.33),
+        ("interest_rates", "ECBDFR"): (TS, 2.75),
+        ("interest_rates", "IUDSOIA"): (TS, 3.98),
         ("bond_yields", "DGS10"): (TS, 4.08),
         ("bond_yields", "DGS2"): (TS2, 3.61),
     }
 
+    def test_global_central_bank_series_registered(self):
+        for sid in ("ECBDFR", "ECBMRRFR", "IUDSOIA", "IRSTCI01JPM156N"):
+            self.assertIn(sid, RATES.SERIES)
+            self.assertEqual(RATES.SERIES[sid][0], "interest_rates")
+
     def test_delete_uses_each_tables_own_key_column(self):
-        self.assertEqual(RATES.write_rows(self.ROWS), 3)
+        self.assertEqual(RATES.write_rows(self.ROWS), 5)
         deletes = {e[3][0]: e for e in self.db.log if e[0] == "delete"}
         self.assertEqual(
             deletes["DFF"][2],
+            "DELETE FROM interest_rates WHERE rate_name = %s AND ts = %s")
+        self.assertEqual(
+            deletes["ECBDFR"][2],
             "DELETE FROM interest_rates WHERE rate_name = %s AND ts = %s")
         self.assertEqual(
             deletes["DGS10"][2],
@@ -422,7 +432,7 @@ class Rates(Base):
     def test_rerun_leaves_no_duplicates(self):
         RATES.write_rows(self.ROWS)
         RATES.write_rows(self.ROWS)
-        self.assertEqual(len(self.db.rows("interest_rates")), 1)
+        self.assertEqual(len(self.db.rows("interest_rates")), 3)
         self.assertEqual(len(self.db.rows("bond_yields")), 2)
         self.assertEqual(self.db.dupes("interest_rates", ("rate_name", "ts")), [])
         self.assertEqual(self.db.dupes("bond_yields", ("instrument", "ts")), [])

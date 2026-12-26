@@ -1,9 +1,10 @@
-"""Daily US rates via FRED (needs FRED_API_KEY from the fred-api Secret).
+"""Daily US & global central-bank rates via FRED (needs FRED_API_KEY from the fred-api Secret).
 
-DFF (Fed funds effective) -> interest_rates; DGS2/DGS10/DGS30 -> bond_yields
-(official depth alongside the yfinance ^TNX/^FVX/^TYX series). T10Y2Y and
-BAMLH0A0HYM2 -> interest_rates (G-13 macro series). Idempotent
-DELETE+INSERT per (name, ts). Runs 23:20 UTC in the evening batch.
+DFF (Fed funds effective), ECBDFR/ECBMRRFR (ECB deposit & refi), IUDSOIA
+(BoE SONIA overnight), IRSTCI01JPM156N (BoJ/Japan call money), plus T10Y2Y
+and BAMLH0A0HYM2 (G-13 macro series) -> interest_rates; DGS2/DGS10/DGS30 ->
+bond_yields (official depth alongside the yfinance ^TNX/^FVX/^TYX series).
+Idempotent DELETE+INSERT per (name, ts). Runs 23:20 PT in the evening batch.
 Exit 1 only if zero rows are written.
 
 Env: FRED_API_KEY, PGHOST, PGUSER, PGPASSWORD, PGDATABASE.
@@ -23,6 +24,11 @@ SERIES = {
     # G-13 macro series (ADR 0026 §14)
     "T10Y2Y": ("interest_rates", "US 10Y-2Y spread"),
     "BAMLH0A0HYM2": ("interest_rates", "US HY OAS"),
+    # Global central-bank policy/overnight rates (replaces removed sdmx-fetcher)
+    "ECBDFR": ("interest_rates", "ECB Deposit Facility Rate"),
+    "ECBMRRFR": ("interest_rates", "ECB Main Refinancing Operations Rate"),
+    "IUDSOIA": ("interest_rates", "UK BoE SONIA overnight rate"),
+    "IRSTCI01JPM156N": ("interest_rates", "Japan call money / interbank rate (BoJ)"),
 }
 
 TABLE_COLUMNS = {
