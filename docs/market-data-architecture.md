@@ -663,7 +663,7 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | universe-refresh | 0 9 * * 0 | local/marketdata-data:v21 | universe_constituents + ticker_names (998) |
 | stock-prices | 30 23 * * * | local/marketdata-data:v21 | stock_prices (5d window) |
 | stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v21 | stock_fundamentals (EDGAR US + yfinance NSE) |
-| stock-metrics | 0 2 * * * | local/marketdata-data:v21 | stock_metrics_daily |
+| stock-metrics | 0 2 * * * | local/stock-metrics-rust:v1 | stock_metrics_daily (Rust rewrite: 8.1–8.7 s / 19.1 MB RSS on pi2 vs 232.5 s / 89.1 MB Python) |
 | stock-screener | 15 2 * * * | local/marketdata-data:v21 | stock_scores + screening_runs |
 | stock-report | 30 2 * * * | local/marketdata-data:v21 | stock_reports (top-25/universe + digest) |
 | nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v21 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed (verified 2026-11-15)** |

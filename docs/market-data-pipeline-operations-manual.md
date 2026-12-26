@@ -355,7 +355,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | universe-refresh | 0 9 * * 0 | local/marketdata-data:v21 | universe_constituents + ticker_names (998 symbols) |
 | stock-prices | 30 23 * * * | local/marketdata-data:v21 | stock_prices (998 symbols, 5d window) |
 | stock-fundamentals | 0 6 * * 6 | local/marketdata-data:v21 | stock_fundamentals (EDGAR US + yfinance NSE, resumable) |
-| stock-metrics | 0 2 * * * | local/marketdata-data:v21 | stock_metrics_daily |
+| stock-metrics | 0 2 * * * | local/stock-metrics-rust:v1 | stock_metrics_daily (Rust rewrite: 8.1–8.7 s / 19.1 MB RSS on pi2 vs 232.5 s / 89.1 MB Python; 64Mi/128Mi) |
 | stock-screener | 15 2 * * * | local/marketdata-data:v21 | stock_scores + screening_runs (v8: house conn pattern, both universes — see §9) |
 | stock-report | 30 2 * * * | local/marketdata-data:v21 | stock_reports (top-25/universe + __digest__; v8: today's shortlist only) |
 | nse-fundamentals | 0 10 * * 0 | local/marketdata-data:v21 | financial_facts `nse_cons`/`nse_sa` — India results filings (G-6, ADR 0021); **unsuspended since the backfill completed — verified running 2026-11-15** |
