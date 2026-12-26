@@ -875,6 +875,311 @@ def report_pit(results, table, notes, start):
     return path
 
 
+# ---------------------------------------------------------------- Multibagger PIT backtest
+FINANCIAL_SECTORS = {"Financial Services", "Financials"}
+
+
+def pit_annual_cagr_panel(ff, metric, me, symbols, min_years=1.9, max_age_days=550):
+    """Point-in-time annual CAGR (2-3 fiscal years) strictly using filings with filed < t.
+
+    Matches manifests/telegram/stocks.py::cagr & valuation.py::cagr:
+    - requires positive start and end values separated by >= min_years (up to 3 steps back);
+    - rejects series where the newest fiscal year contracted >15% vs the prior fiscal year
+      (ADR 0033 trough-base guard).
+    """
+    out = pd.DataFrame(np.nan, index=me, columns=pd.Index(symbols))
+    ann = ff[(ff.metric == metric) & (ff.duration_days.between(350, 380))
+             & (ff.symbol.isin(set(symbols)))].copy()
+    if ann.empty:
+        return out
+    ann = ann.sort_values(["symbol", "filed", "period_end"])
+    me_vals = pd.DatetimeIndex(me).values
+    for sym, g in ann.groupby("symbol"):
+        # Deduplicate per period_end keeping FIRST filed (point-in-time)
+        g = g.sort_values("filed").drop_duplicates("period_end").sort_values("filed")
+        filed = g.filed.values
+        pe = g.period_end.values
+        val = g.value.to_numpy(float)
+        col = np.full(len(me_vals), np.nan)
+        for i, t in enumerate(me_vals):
+            k = int(np.searchsorted(filed, t, side="left"))  # strictly before t
+            if k < 2:
+                continue
+            # Sort known periods descending by period_end
+            order = np.argsort(pe[:k])[::-1]
+            pes = pe[:k][order]
+            vals = val[:k][order]
+            age = (pd.Timestamp(t) - pd.Timestamp(pes[0])).days
+            if age > max_age_days:
+                continue
+            new_v = vals[0]
+            if not np.isfinite(new_v) or new_v <= 0:
+                continue
+            # ADR 0033 trough-base guard: newest FY must not contract >15% vs prior FY
+            if len(vals) >= 3 and np.isfinite(vals[1]) and vals[1] > 0 and new_v < 0.85 * vals[1]:
+                continue
+            back = min(3, len(vals) - 1)
+            old_v = vals[back]
+            yrs = (pd.Timestamp(pes[0]) - pd.Timestamp(pes[back])).days / 365.25
+            if yrs < min_years or not np.isfinite(old_v) or old_v <= 0:
+                continue
+            col[i] = (new_v / old_v) ** (1.0 / yrs) - 1.0
+        out[sym] = col
+    return out
+
+
+def evaluate_screen(mask, fwd, cost, member_me=None, fwd_12m=None, fwd_36m=None):
+    """Evaluate a binary monthly selection screen (equal-weighted passing names vs universe).
+
+    Returns a DataFrame indexed by month-end with columns:
+      n_pass, n_univ, port_ret, bench_ret, excess, turnover, net_excess,
+      fwd12_excess (optional), multibagger_3y (optional share >= 2.0x over 36m).
+    """
+    rows = []
+    prev_w = pd.Series(dtype=float)
+    for t in mask.index:
+        f = fwd.loc[t].dropna()
+        if member_me is not None:
+            m = member_me.loc[t]
+            f = f[m.reindex(f.index, fill_value=False)]
+        if len(f) < MIN_NAMES:
+            continue
+        passed = mask.loc[t].reindex(f.index, fill_value=False).fillna(False).astype(bool)
+        picks = f.index[passed]
+        bench = float(f.mean())
+        if len(picks) == 0:
+            rows.append({"d": t, "n_pass": 0, "n_univ": len(f), "port_ret": np.nan,
+                         "bench_ret": bench, "excess": np.nan, "turnover": np.nan,
+                         "net_excess": np.nan, "fwd12_excess": np.nan, "mb3y": np.nan})
+            continue
+        w = pd.Series(1.0 / len(picks), index=picks)
+        to = float(w.sub(prev_w, fill_value=0.0).abs().sum() / 2.0)
+        prev_w = w
+        pret = float(f.loc[picks].mean())
+        exc = pret - bench
+        net_exc = exc - 2.0 * to * cost  # round-trip cost on changed sleeve
+        f12_exc = np.nan
+        if fwd_12m is not None and t in fwd_12m.index:
+            f12 = fwd_12m.loc[t].reindex(f.index).dropna()
+            p12 = f12.reindex(picks).dropna()
+            if len(p12) > 0 and len(f12) >= MIN_NAMES:
+                f12_exc = float(p12.mean() - f12.mean())
+        mb3y = np.nan
+        if fwd_36m is not None and t in fwd_36m.index:
+            p36 = fwd_36m.loc[t].reindex(picks).dropna()
+            if len(p36) > 0:
+                mb3y = float((p36 >= 1.0).mean())  # +100% = 2x in 3y
+        rows.append({"d": t, "n_pass": len(picks), "n_univ": len(f), "port_ret": pret,
+                     "bench_ret": bench, "excess": exc, "turnover": to,
+                     "net_excess": net_exc, "fwd12_excess": f12_exc, "mb3y": mb3y})
+    return pd.DataFrame(rows).set_index("d") if rows else pd.DataFrame()
+
+
+def summarize_screen(df, factors=None, market="US"):
+    """Summarize monthly screen backtest metrics including NW-HAC t-stat & FF5+MOM alpha."""
+    if df.empty:
+        return {}
+    act = df.dropna(subset=["excess"])
+    if len(act) < 12:
+        return {}
+    mid = len(act) // 2
+    exc_ann = float(act.excess.mean() * 12.0)
+    net_ann = float(act.net_excess.mean() * 12.0)
+    vol_ann = float(act.excess.std() * np.sqrt(12.0))
+    ir = exc_ann / vol_ann if vol_ann > 0 else np.nan
+    port_ann = float(act.port_ret.mean() * 12.0)
+    bench_ann = float(act.bench_ret.mean() * 12.0)
+    out = {
+        "months_total": len(df),
+        "months_active": len(act),
+        "avg_pass": float(act.n_pass.mean()),
+        "med_pass": float(act.n_pass.median()),
+        "port_ann": port_ann,
+        "bench_ann": bench_ann,
+        "excess_ann": exc_ann,
+        "net_ann": net_ann,
+        "excess_t_nw": float(nw_t(act.excess)),
+        "net_t_nw": float(nw_t(act.net_excess)),
+        "ir": float(ir),
+        "hit_1m": float((act.excess > 0).mean()),
+        "h1_exc": float(act.excess.iloc[:mid].mean() * 12.0),
+        "h2_exc": float(act.excess.iloc[mid:].mean() * 12.0),
+        "turnover": float(act.turnover.mean()),
+        "fwd12_exc": float(act.fwd12_excess.mean()) if act.fwd12_excess.notna().any() else np.nan,
+        "mb3y_rate": float(act.mb3y.mean()) if act.mb3y.notna().any() else np.nan,
+    }
+    if factors is not None and not factors.empty:
+        a_ann, a_t, a_n = factor_alpha(act.excess, factors, market)
+        out["alpha_ann"] = a_ann
+        out["alpha_t_nw"] = a_t
+        out["alpha_months"] = a_n
+    return out
+
+
+def run_multibagger(start="2012-01-01", universe="SP500"):
+    """Point-in-time backtest of Practitioner Lynch & Academic SQM Multibagger screens + gate ablations."""
+    df = pd.read_parquet(f"{OUT}/prices.parquet")
+    df = df[(df.universe == universe) & (df.d >= pd.Timestamp(start) - pd.Timedelta(days=400))]
+    fin = pd.read_parquet(f"{OUT}/financials_pit.parquet")
+    spl = pd.read_parquet(f"{OUT}/splits.parquet") if os.path.exists(f"{OUT}/splits.parquet") else None
+    factors = pd.read_parquet(f"{OUT}/factors.parquet") if os.path.exists(f"{OUT}/factors.parquet") else None
+
+    sectors = df.drop_duplicates("symbol").set_index("symbol")["sector"].to_dict()
+    wide = {c: g_piv for c, g_piv in (
+        (c, df.pivot(index="d", columns="symbol", values=c).sort_index())
+        for c in ("close", "adj_close", "volume")
+    )}
+    tr = wide["adj_close"].fillna(wide["close"]).ffill(limit=5)
+    sig = signals(tr, wide["volume"], wide["close"])
+    me = month_ends(tr.index)
+    me = me[me >= pd.Timestamp(start)]
+    tr_me = tr.loc[me]
+    fwd_1m = tr_me.shift(-1) / tr_me - 1.0
+    fwd_12m = tr_me.shift(-12) / tr_me - 1.0
+    fwd_36m = tr_me.shift(-36) / tr_me - 1.0
+    member = membership_mask(me, tr.columns, universe)
+    close_me = wide["close"].ffill(limit=5).loc[me]
+
+    ff = split_adjust(first_filed(fin[fin.symbol.isin(set(tr.columns))]), spl)
+    flows = discrete_quarters(ff[ff.metric.isin(FLOW)])
+    t4 = ttm(flows)
+    P = lambda frame, m: asof_panel(frame[frame.metric == m], me, tr.columns)  # noqa: E731
+    inst = ff[ff.metric.isin(INSTANT) & (ff.duration_days.fillna(0) < 75)]
+    sh = ff[ff.metric == "shares_outstanding"].sort_values("duration_days") \
+        .drop_duplicates(["symbol", "period_end"])
+
+    ni, oi, rev = P(t4, "net_income"), P(t4, "operating_income"), P(t4, "total_revenue")
+    ocf, capex = P(t4, "ocf"), P(t4, "capex").abs()
+    fcf = ocf - capex
+    eq, debt = P(inst, "shareholder_equity"), P(inst, "total_debt")
+    mcap = P(sh, "shares_outstanding") * close_me
+    if member is not None:
+        mcap_mem = mcap.where(member)
+    else:
+        mcap_mem = mcap
+    size_pct = mcap_mem.rank(axis=1, pct=True)
+
+    roe = ratio(ni, eq)
+    op_margin = ratio(oi, rev)
+    de = ratio(debt, eq)
+    pe = ratio(mcap, ni)
+    fcf_y = ratio(fcf, mcap)
+
+    rev_cagr = pit_annual_cagr_panel(ff, "total_revenue", me, tr.columns)
+    eps_cagr = pit_annual_cagr_panel(ff, "eps", me, tr.columns)
+    ni_cagr = pit_annual_cagr_panel(ff, "net_income", me, tr.columns)
+    earn_cagr = eps_cagr.combine_first(ni_cagr)
+    max_growth = pd.concat([rev_cagr, earn_cagr]).groupby(level=0).max()
+    peg = pe / (earn_cagr.where(earn_cagr > 0) * 100.0)
+
+    sma200 = sig["sma200_ratio"].loc[me]
+    ret12 = sig["ret_12m"].loc[me]
+    ret12_1 = sig["ret_12_1"].loc[me]
+    pos52 = sig["pos_52w"].loc[me]
+    is_fin = pd.Series({s: sectors.get(s) in FINANCIAL_SECTORS for s in tr.columns})
+    fin_df = pd.DataFrame(np.tile(is_fin.values, (len(me), 1)), index=me, columns=tr.columns)
+
+    # Individual boolean gates
+    g_size = size_pct <= 0.70
+    g_growth_strict = (rev_cagr >= 0.15) & (earn_cagr >= 0.15)
+    g_growth_val = max_growth >= 0.15
+    g_roe = roe >= 0.15
+    g_qual_prac = (roe >= 0.15) | (op_margin >= 0.15)
+    g_qual_acad = (roe >= 0.15) | (op_margin >= 0.12)
+    g_debt = fin_df | ((de >= 0.0) & (de <= 1.0))
+    g_peg_strict = (peg > 0.0) & (peg <= 2.0)
+    g_val_prac = g_peg_strict | ((pe > 0.0) & (pe <= 25.0))
+    g_trend = sma200 >= 1.0
+    g_r12 = ret12 > 0.0
+    g_fcf = fcf > 0.0
+    g_mom121 = ret12_1 > 0.0
+    g_pos52 = pos52 >= 0.50
+    g_val_acad = (fcf_y >= 0.015) | ((pe > 0.0) & (pe <= 40.0))
+
+    screens = {
+        "mb_prac_strict (stocks.py)": g_size & g_growth_strict & g_roe & g_debt & g_peg_strict & g_trend,
+        "mb_prac_val (valuation.py)": g_size & g_growth_val & g_qual_prac & g_debt & g_val_prac & g_trend & g_r12,
+        "mb_academic_sqm": g_size & g_qual_acad & g_fcf & g_debt & g_mom121 & g_pos52 & g_trend & g_val_acad,
+        "mb_both (prac_val & acad)": (
+            g_size & g_growth_val & g_qual_prac & g_debt & g_val_prac & g_trend & g_r12
+            & g_qual_acad & g_fcf & g_mom121 & g_pos52 & g_val_acad
+        ),
+        # Practitioner leave-one-gate-out ablations
+        "prac_val: drop size<=70%": g_growth_val & g_qual_prac & g_debt & g_val_prac & g_trend & g_r12,
+        "prac_val: drop growth>=15%": g_size & g_qual_prac & g_debt & g_val_prac & g_trend & g_r12,
+        "prac_val: drop quality": g_size & g_growth_val & g_debt & g_val_prac & g_trend & g_r12,
+        "prac_val: drop debt<=1.0": g_size & g_growth_val & g_qual_prac & g_val_prac & g_trend & g_r12,
+        "prac_val: drop PEG/PE": g_size & g_growth_val & g_qual_prac & g_debt & g_trend & g_r12,
+        "prac_val: drop trend/mom": g_size & g_growth_val & g_qual_prac & g_debt & g_val_prac,
+        # Academic SQM leave-one-gate-out ablations
+        "acad_sqm: drop size<=70%": g_qual_acad & g_fcf & g_debt & g_mom121 & g_pos52 & g_trend & g_val_acad,
+        "acad_sqm: drop quality": g_size & g_fcf & g_debt & g_mom121 & g_pos52 & g_trend & g_val_acad,
+        "acad_sqm: drop FCF>0": g_size & g_qual_acad & g_debt & g_mom121 & g_pos52 & g_trend & g_val_acad,
+        "acad_sqm: drop debt<=1.0": g_size & g_qual_acad & g_fcf & g_mom121 & g_pos52 & g_trend & g_val_acad,
+        "acad_sqm: drop 12-1m/trend": g_size & g_qual_acad & g_fcf & g_debt & g_val_acad,
+        "acad_sqm: drop val sanity": g_size & g_qual_acad & g_fcf & g_debt & g_mom121 & g_pos52 & g_trend,
+    }
+
+    cost = COST.get(universe, 0.002)
+    mkt = market_of(universe)
+    # Also compute universe baseline 3y 2x rate for comparison
+    base_3y_rates = []
+    for t in me:
+        if t not in fwd_36m.index:
+            continue
+        f36 = fwd_36m.loc[t].dropna()
+        if member is not None:
+            f36 = f36[member.loc[t].reindex(f36.index, fill_value=False)]
+        if len(f36) >= MIN_NAMES:
+            base_3y_rates.append(float((f36 >= 1.0).mean()))
+    base_mb3y = float(np.mean(base_3y_rates)) if base_3y_rates else np.nan
+
+    rows = []
+    for name, mask in screens.items():
+        ev = evaluate_screen(mask, fwd_1m, cost, member_me=member, fwd_12m=fwd_12m, fwd_36m=fwd_36m)
+        sm = summarize_screen(ev, factors=factors, market=mkt)
+        if sm:
+            rows.append({"screen": name, **sm})
+    return pd.DataFrame(rows), base_mb3y, member is not None
+
+
+def report_multibagger(tab, base_mb3y, is_pit, start, universe="SP500"):
+    today = dt.date.today().isoformat()
+    os.makedirs(OUT, exist_ok=True)
+    csv_path = f"{OUT}/multibagger-{universe.lower()}-{today}.csv"
+    tab.to_csv(csv_path, index=False)
+    L = [
+        f"# Multibagger Screen PIT Backtest ({universe}) — {today}",
+        "",
+        f"Monthly point-in-time backtest (`ops-tools/ev0.py run-multibagger --start {start}`) "
+        f"using {'point-in-time' if is_pit else 'current'} `{universe}` membership, first-filed EDGAR "
+        "`financial_facts` (strictly `filed < month_end`, split-adjusted), `stock_prices.adj_close` "
+        f"total returns, {COST.get(universe, 0.002):.1%}/side transaction costs, and published US FF5+MOM "
+        "`factor_returns` (Newey-West HAC, lag 6). Equal-weighted passing cohort vs equal-weighted "
+        f"PIT `{universe}` universe baseline (universe 3y >=2x rate: {base_mb3y:.1%}).",
+        "",
+        "## Screen Results & Gate-by-Gate Ablations",
+        "",
+        "| screen | months | avg N | port /yr | bench /yr | excess /yr | NW t | net /yr | net t | IR | 1m hit | H1/H2 exc | to/m | 12m exc | 3y >=2x | FF5+MOM α /yr | α t |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|",
+    ]
+    for r in tab.itertuples(index=False):
+        f12 = "—" if pd.isna(r.fwd12_exc) else f"{r.fwd12_exc:+.1%}"
+        mb3 = "—" if pd.isna(r.mb3y_rate) else f"{r.mb3y_rate:.1%}"
+        aa = "—" if pd.isna(getattr(r, "alpha_ann", np.nan)) else f"{r.alpha_ann:+.1%}"
+        at = "—" if pd.isna(getattr(r, "alpha_t_nw", np.nan)) else f"{r.alpha_t_nw:.2f}"
+        L.append(
+            f"| {r.screen} | {int(r.months_active)}/{int(r.months_total)} | {r.avg_pass:.1f} | "
+            f"{r.port_ann:+.1%} | {r.bench_ann:+.1%} | {r.excess_ann:+.1%} | {r.excess_t_nw:.2f} | "
+            f"{r.net_ann:+.1%} | {r.net_t_nw:.2f} | {r.ir:.2f} | {r.hit_1m:.0%} | "
+            f"{r.h1_exc:+.1%}/{r.h2_exc:+.1%} | {r.turnover:.0%} | {f12} | {mb3} | {aa} | {at} |"
+        )
+    path = f"{OUT}/report-multibagger-pit-{today}.md"
+    open(path, "w").write("\n".join(L) + "\n")
+    print(path)
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -886,6 +1191,9 @@ def main():
     sub.add_parser("export-pit", help="EV-19/20: financial_facts with durations + splits")
     rp = sub.add_parser("run-pit", help="EV-19 SUE + EV-20 value/quality sleeves")
     rp.add_argument("--start", default="2005-01-01")
+    rm = sub.add_parser("run-multibagger", help="PIT backtest of Practitioner & Academic SQM Multibagger screens")
+    rm.add_argument("--start", default="2012-01-01")
+    rm.add_argument("--universe", default="SP500")
     a = ap.parse_args()
     if a.cmd == "export":
         export(a.start)
@@ -894,6 +1202,9 @@ def main():
     elif a.cmd == "run-pit":
         res, tab, notes = run_pit(a.start)
         report_pit(res, tab, notes, a.start)
+    elif a.cmd == "run-multibagger":
+        tab, base_mb3y, is_pit = run_multibagger(a.start, a.universe)
+        report_multibagger(tab, base_mb3y, is_pit, a.start, a.universe)
     else:
         res, tab = run(a.price, a.start)
         report(res, tab, a.start)

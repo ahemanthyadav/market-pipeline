@@ -40,6 +40,10 @@ spec:
                   drop: ["ALL"]
               command: ["python", "/scripts/classifier_loop.py", "run", "--horizon", "auto"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PYTHONPATH
                   value: /app
                 - name: PGHOST

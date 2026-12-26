@@ -32,6 +32,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "universe_refresh.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER
@@ -74,6 +78,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "stock_prices.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER
@@ -118,6 +126,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "stock_fundamentals.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: BACKFILL
                   value: "1"
                 - name: PGHOST
@@ -277,6 +289,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "stock_report.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: SHORTLIST_SIZE
                   value: "25"
                 - name: PGHOST
@@ -329,6 +345,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "nse_fundamentals.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: MAX_MINUTES
                   value: "270"
                 - name: PGHOST
@@ -378,6 +398,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "membership_history.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER
@@ -425,6 +449,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "valuation.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER
@@ -526,6 +554,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "earnings_calendar.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER
@@ -571,6 +603,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "accuracy_check.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER

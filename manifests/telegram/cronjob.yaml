@@ -50,6 +50,10 @@ spec:
                 capabilities:
                   drop: ["ALL"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: DIGEST_NARRATIVE        # ML-7a AI summary section (only notes that passed the number check)
                   value: "1"
                 - name: PGHOST
@@ -127,6 +131,10 @@ spec:
                 capabilities:
                   drop: ["ALL"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER

@@ -30,6 +30,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "yields-fetcher.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER

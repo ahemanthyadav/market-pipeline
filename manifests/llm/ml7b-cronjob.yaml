@@ -32,6 +32,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "/scripts/ml7b_per_symbol.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: PGHOST
                   value: timescaledb.market-data.svc.cluster.local
                 - name: PGUSER

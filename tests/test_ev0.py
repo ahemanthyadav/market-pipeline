@@ -474,5 +474,49 @@ class EV6And8Test(unittest.TestCase):
                            s["residual_mom"]["LAG"].iloc[-1])
 
 
+class MultibaggerPITTest(unittest.TestCase):
+    """PIT annual CAGR (filed-date guard + trough contraction guard) and evaluate_screen."""
+
+    def test_pit_annual_cagr_respects_filed_date_and_trough_guard(self):
+        me = pd.DatetimeIndex([pd.Timestamp("2023-01-31"), pd.Timestamp("2023-04-30")])
+        ff = pd.DataFrame([
+            # GOOD: 100 -> 120 -> 144 over 2y (20% CAGR), FY22 filed 2023-03-01
+            {"symbol": "GOOD", "metric": "total_revenue", "duration_days": 365,
+             "period_end": pd.Timestamp("2020-12-31"), "filed": pd.Timestamp("2021-03-01"), "value": 100.0},
+            {"symbol": "GOOD", "metric": "total_revenue", "duration_days": 365,
+             "period_end": pd.Timestamp("2021-12-31"), "filed": pd.Timestamp("2022-03-01"), "value": 120.0},
+            {"symbol": "GOOD", "metric": "total_revenue", "duration_days": 365,
+             "period_end": pd.Timestamp("2022-12-31"), "filed": pd.Timestamp("2023-03-01"), "value": 144.0},
+            # DROP: latest FY contracted >15% vs prior FY (200 -> 160) -> rejected
+            {"symbol": "DROP", "metric": "total_revenue", "duration_days": 365,
+             "period_end": pd.Timestamp("2020-12-31"), "filed": pd.Timestamp("2021-03-01"), "value": 100.0},
+            {"symbol": "DROP", "metric": "total_revenue", "duration_days": 365,
+             "period_end": pd.Timestamp("2021-12-31"), "filed": pd.Timestamp("2022-03-01"), "value": 200.0},
+            {"symbol": "DROP", "metric": "total_revenue", "duration_days": 365,
+             "period_end": pd.Timestamp("2022-12-31"), "filed": pd.Timestamp("2023-03-01"), "value": 160.0},
+        ])
+        p = ev0.pit_annual_cagr_panel(ff, "total_revenue", me, ["GOOD", "DROP"])
+        # Before 2023-03-01 filing, only 1y span exists (< 1.9y) -> NaN (no look-ahead)
+        self.assertTrue(pd.isna(p.loc[pd.Timestamp("2023-01-31"), "GOOD"]))
+        # After 2023-03-01 filing: GOOD ~20%, DROP rejected by >15% contraction guard
+        self.assertAlmostEqual(p.loc[pd.Timestamp("2023-04-30"), "GOOD"], 0.20, places=2)
+        self.assertTrue(pd.isna(p.loc[pd.Timestamp("2023-04-30"), "DROP"]))
+
+    def test_evaluate_screen_positive_excess_for_planted_winners(self):
+        rng = np.random.default_rng(77)
+        idx = pd.date_range("2020-01-31", periods=36, freq="ME")
+        cols = [f"S{i}" for i in range(60)]
+        fwd = pd.DataFrame(rng.normal(0.01, 0.04, size=(36, 60)), idx, cols)
+        mask = pd.DataFrame(False, idx, cols)
+        mask.iloc[:, :10] = True
+        fwd.iloc[:, :10] += 0.02  # planted +24%/yr excess
+        ev = ev0.evaluate_screen(mask, fwd, cost=0.002)
+        sm = ev0.summarize_screen(ev)
+        self.assertEqual(sm["avg_pass"], 10.0)
+        self.assertGreater(sm["excess_ann"], 0.15)
+        self.assertGreater(sm["net_ann"], 0.15)
+        self.assertGreater(sm["excess_t_nw"], 3.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

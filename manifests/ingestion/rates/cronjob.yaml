@@ -29,6 +29,10 @@ spec:
               imagePullPolicy: Never
               command: ["python", "rates-fetcher.py"]
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: FRED_API_KEY
                   valueFrom:
                     secretKeyRef:

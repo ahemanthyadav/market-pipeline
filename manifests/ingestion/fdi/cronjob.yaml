@@ -29,6 +29,11 @@ spec:
               image: local/marketdata-light:v5
               imagePullPolicy: Never
               command: ["python", "fdi-watch.py"]
+              env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
               resources:
                 requests:
                   memory: 64Mi

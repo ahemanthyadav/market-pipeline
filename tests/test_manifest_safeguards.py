@@ -46,6 +46,9 @@ class Safeguards(unittest.TestCase):
                         sensitive = any(k in env["name"] for k in ("PASS", "TOKEN", "SECRET", "KEY"))
                         self.assertFalse(sensitive and "value" in env,
                                          f"{name}: {env['name']} must come from a Secret")
+                    env_names = {e["name"] for e in c.get("env", [])}
+                    self.assertIn("NODE_NAME", env_names,
+                                  f"{name}: missing NODE_NAME Downward API env for job_runs observability")
 
 
 class ExplicitTimeZone(unittest.TestCase):
