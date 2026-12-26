@@ -270,5 +270,24 @@ class OwnsExactlyItsWindow(unittest.TestCase):
         self.assertEqual(scanned, {"prices": 90, "counts": 100})
 
 
+class MixedTimestampParsing(unittest.TestCase):
+    """2026-12-26: pandas 2.x must parse mixed whole-second and microsecond Postgres timestamps."""
+
+    def test_fetch_heartbeat_mixed_precision_no_nat(self):
+        saved = ml1.psql
+        ml1.psql = lambda _sql: (
+            "bond_yields,2026-12-26 21:00:11.381673+00,2026-12-25 00:00:00+00,t,263,48\n"
+            "headline_embeddings,2026-12-26 21:00:11.381673+00,2026-12-26 10:50:21.54124+00,t,8640,48\n"
+            "stock_fundamentals,2026-12-26 21:00:11.381673+00,2026-12-26 14:00:11.094171+00,t,1278833,192\n"
+        )
+        try:
+            hb = ml1.fetch_heartbeat()
+        finally:
+            ml1.psql = saved
+        self.assertEqual(len(hb), 3)
+        self.assertFalse(hb["last_data_ts"].isna().any(), hb["last_data_ts"].tolist())
+        self.assertFalse(hb["last_check"].isna().any(), hb["last_check"].tolist())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

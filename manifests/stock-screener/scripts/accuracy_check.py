@@ -54,17 +54,22 @@ SECTOR_SQL = """
       WHERE ts >= now() - interval '4 days'
         AND ts = (SELECT max(ts) FROM sector_metrics
                   WHERE ts >= now() - interval '4 days')
+    ), latest_pe AS (
+      SELECT DISTINCT ON (symbol) symbol, value
+      FROM stock_fundamentals
+      WHERE metric = 'pe' AND ts >= now() - interval '500 days'
+      ORDER BY symbol, ts DESC
+    ), calc AS (
+      SELECT c.universe, coalesce(c.sector, '_default') AS sector,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY f.value) AS med_pe
+      FROM latest_pe f
+      JOIN universe_constituents c ON c.symbol = f.symbol
+      WHERE c.active AND f.value > 0 AND f.value < 200
+      GROUP BY c.universe, coalesce(c.sector, '_default')
     )
     SELECT count(*) FROM latest l
-    WHERE l.median_pe IS NOT NULL AND abs(l.median_pe - (
-      SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY f.value)
-      FROM (SELECT DISTINCT ON (symbol) symbol, value FROM stock_fundamentals
-            WHERE metric = 'pe' AND ts >= now() - interval '7 days'
-            ORDER BY symbol, ts DESC) f
-      JOIN universe_constituents c
-        ON c.symbol = f.symbol AND c.universe = l.universe
-      WHERE c.active AND c.sector = l.sector
-        AND f.value > 0 AND f.value < 200)) > 0.5
+    JOIN calc ON calc.universe = l.universe AND calc.sector = l.sector
+    WHERE l.median_pe IS NOT NULL AND abs(l.median_pe - calc.med_pe) > 0.5
 """
 # MEDIAN_CAP['pe'] in valuation.py is 200 and medians are over each symbol's
 # latest row: the recompute above mirrors both, so a flag is a real divergence.
@@ -106,9 +111,32 @@ FRESH_SQL = """
 
 
 def fred_sp500():
-    """{date: close} from FRED's public CSV of the official S&P 500 level.
-    (Stooq was the original per-stock source but grew a JS challenge wall
-    2026-10; a per-stock second source needs a free API key — owner call.)"""
+    """{date: close} of the official S&P 500 level from FRED.
+
+    Prefers the authenticated FRED JSON API when FRED_API_KEY is set (reliable
+    and avoids public fredgraph.csv CDN stalls/blocks); falls back to the
+    public CSV endpoint otherwise.
+    """
+    api_key = os.environ.get("FRED_API_KEY", "").strip()
+    if api_key:
+        url = (
+            "https://api.stlouisfed.org/fred/series/observations"
+            f"?series_id=SP500&api_key={api_key}&file_type=json"
+            "&sort_order=desc&limit=30"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "marketdata-dq5"})
+        try:
+            payload = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+            out = {}
+            for obs in payload.get("observations", []):
+                try:
+                    out[datetime.strptime(obs["date"], "%Y-%m-%d").date()] = float(obs["value"])
+                except (KeyError, ValueError, TypeError):
+                    continue
+            if out:
+                return out
+        except Exception as exc:  # noqa: BLE001 - network check must not kill the run
+            print(f"WARN fred api: {exc}", flush=True)
     url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500"
     req = urllib.request.Request(url, headers={"User-Agent": "marketdata-dq5"})
     try:
@@ -221,7 +249,7 @@ def main() -> int:
                   "- E. freshness: " + ", ".join(
                       f"{t} {d}" if d else f"{t} **STALE**" for t, d in fresh)]
             for sym, day, ours, theirs, diff in mismatches:
-                md.append(f"  - {sym} {day}: ours {ours:.2f} vs stooq "
+                md.append(f"  - {sym} {day}: ours {ours:.2f} vs second-source "
                           f"{theirs:.2f} ({diff:.2f}%)")
                 print(f"WARN price mismatch {sym} {day}: {ours} vs {theirs}",
                       flush=True)

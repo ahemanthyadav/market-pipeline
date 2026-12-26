@@ -95,30 +95,68 @@ class AccuracyCheckTest(unittest.TestCase):
         return fake_urlopen
 
     def test_fred_csv_parse_skips_holiday_dots(self):
+        import os
         body = b"DATE,SP500\n2026-10-22,7663.43\n2026-10-23,.\n2026-10-24,7623.68\n"
-        orig = accuracy_check.urllib.request.urlopen
+        orig_u = accuracy_check.urllib.request.urlopen
+        orig_k = os.environ.pop("FRED_API_KEY", None)
         accuracy_check.urllib.request.urlopen = self._with_body(body)
         try:
             out = accuracy_check.fred_sp500()
         finally:
-            accuracy_check.urllib.request.urlopen = orig
+            accuracy_check.urllib.request.urlopen = orig_u
+            if orig_k is not None:
+                os.environ["FRED_API_KEY"] = orig_k
         self.assertEqual(out[date(2026, 10, 22)], 7663.43)
         self.assertNotIn(date(2026, 10, 23), out)
         self.assertEqual(len(out), 2)
 
+    def test_fred_json_api_used_when_api_key_set(self):
+        import os
+        body = (b'{"observations": [{"date": "2026-12-24", "value": "7200.50"}, '
+                b'{"date": "2026-12-25", "value": "."}]}')
+        orig_u = accuracy_check.urllib.request.urlopen
+        orig_k = os.environ.get("FRED_API_KEY")
+        os.environ["FRED_API_KEY"] = "test-key"
+        seen_urls = []
+
+        def fake_urlopen(req, timeout=0):
+            seen_urls.append(req.full_url)
+            class R:
+                @staticmethod
+                def read():
+                    return body
+            return R()
+
+        accuracy_check.urllib.request.urlopen = fake_urlopen
+        try:
+            out = accuracy_check.fred_sp500()
+        finally:
+            accuracy_check.urllib.request.urlopen = orig_u
+            if orig_k is None:
+                os.environ.pop("FRED_API_KEY", None)
+            else:
+                os.environ["FRED_API_KEY"] = orig_k
+        self.assertTrue(seen_urls and "api.stlouisfed.org" in seen_urls[0])
+        self.assertEqual(out, {date(2026, 12, 24): 7200.50})
+
     def test_fred_network_failure_is_empty(self):
+        import os
         def boom(req, timeout=0):
             raise OSError("no route")
         orig = accuracy_check.urllib.request.urlopen
+        orig_k = os.environ.pop("FRED_API_KEY", None)
         accuracy_check.urllib.request.urlopen = boom
         try:
             self.assertEqual(accuracy_check.fred_sp500(), {})
         finally:
             accuracy_check.urllib.request.urlopen = orig
+            if orig_k is not None:
+                os.environ["FRED_API_KEY"] = orig_k
 
     def test_internal_sqls_are_bounded(self):
         for name in ("VAL_SQL", "SECTOR_SQL", "BENCH_SQL", "STOCK_SAMPLE_SQL", "FRESH_SQL"):
             self.assertIn("ts >=", getattr(accuracy_check, name), name)
+        self.assertIn("interval '500 days'", accuracy_check.SECTOR_SQL)
 
     def test_per_stock_second_source_skips_without_api_key(self):
         import os

@@ -618,6 +618,12 @@ spec:
                       key: password
                 - name: PGDATABASE
                   value: postgres
+                - name: FRED_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: fred-api
+                      key: api-key
+                      optional: true
               resources:
                 requests: {memory: 128Mi, cpu: 100m}
                 limits: {memory: 512Mi, cpu: 500m}

@@ -201,8 +201,14 @@ def phantom_bar(volume, close, prev_close):
     return float(volume) == 0 and close == prev_close
 
 
-def write_symbol(conn, symbol, df, job):
-    """Atomic per-symbol write + job_state cursor. Returns rows written."""
+def write_symbol(conn, symbol, df, job, full_replace=False):
+    """Atomic per-symbol write + job_state cursor. Returns rows written.
+
+    When full_replace=True (split/restatement resync or max-history backfill),
+    the stored range [first_ts, last_ts] is deleted before inserting so orphan
+    bars dropped by Yahoo on restatement (e.g. Sunday NSE Muhurat sessions like
+    2026-11-08) cannot survive at stale pre-split prices.
+    """
     written = 0
     with conn.transaction():
         with conn.cursor() as cur:
@@ -210,13 +216,20 @@ def write_symbol(conn, symbol, df, job):
             # (with prev_close=None a holiday carry-forward landing first in the 5-day
             # window was stored). Bounded lookback: house rule 9.
             prev_close = None
-            if len(df):
-                start = trade_ts(df.index[0])
+            valid_dates = [trade_ts(ts) for ts, bar in df.iterrows()
+                           if not pd.isna(bar.get("Close"))]
+            if valid_dates:
+                start = min(valid_dates)
+                end = max(valid_dates)
                 cur.execute("SELECT close FROM stock_prices WHERE symbol=%s AND ts < %s "
                             "AND ts >= %s::timestamptz - interval '45 days' "
                             "ORDER BY ts DESC LIMIT 1", (symbol, start, start))
                 row = cur.fetchone()
                 prev_close = float(row[0]) if row and row[0] is not None else None
+                if full_replace:
+                    cur.execute("DELETE FROM stock_prices WHERE symbol=%s "
+                                "AND ts >= %s AND ts <= %s",
+                                (symbol, start, end))
             for ts, bar in df.iterrows():
                 if pd.isna(bar.get("Close")):
                     continue
@@ -228,8 +241,9 @@ def write_symbol(conn, symbol, df, job):
                 vol = bar.get("Volume")
                 bar_ts = trade_ts(ts)
                 close = num("Close")
-                cur.execute("DELETE FROM stock_prices WHERE symbol=%s AND ts=%s",
-                            (symbol, bar_ts))
+                if not full_replace:
+                    cur.execute("DELETE FROM stock_prices WHERE symbol=%s AND ts=%s",
+                                (symbol, bar_ts))
                 if session_open(symbol, bar_ts.date()):
                     # 23:30 PT = 13:00 IST: today's NSE bar is mid-session; the next run
                     # (5-day window) writes it final. Never store a partial close — and
@@ -275,11 +289,11 @@ def write_corporate_actions(conn, symbol, events):
                     (symbol, trade_ts(ts), action_type, ratio, amount))
 
 
-def write_resilient(conn, symbol, df, job):
+def write_resilient(conn, symbol, df, job, full_replace=False):
     """Write one symbol; on a dropped connection, rebuild it and retry once.
     Returns (rows, conn)."""
     try:
-        return write_symbol(conn, symbol, df, job), conn
+        return write_symbol(conn, symbol, df, job, full_replace=full_replace), conn
     except psycopg.OperationalError as exc:
         print(f"WARN {symbol} conn dropped ({exc}); reconnecting", flush=True)
         try:
@@ -287,7 +301,7 @@ def write_resilient(conn, symbol, df, job):
         except Exception:  # noqa: BLE001
             pass
         conn = connect()
-        return write_symbol(conn, symbol, df, job), conn
+        return write_symbol(conn, symbol, df, job, full_replace=full_replace), conn
 
 
 def main() -> int:
@@ -351,7 +365,8 @@ def main() -> int:
                     failed += 1
                 else:
                     rows, conn = write_resilient(conn, sym,
-                                                 df.dropna(subset=["Close"]), job)
+                                                 df.dropna(subset=["Close"]), job,
+                                                 full_replace=True)
                     total_rows += rows
                     done += 1
                     n_adj += safe("adj_close", sym, recompute_adj_close, conn, sym) or 0
@@ -419,7 +434,7 @@ def main() -> int:
                     print(f"WARN split resync {sym} ({desc}): no history", flush=True)
                     continue
                 rows, conn = write_resilient(conn, sym, full.dropna(subset=["Close"]),
-                                             "stock_prices_split")
+                                             "stock_prices_split", full_replace=True)
                 resynced += 1
                 print(f"SPLIT-RESYNC {sym} {desc} rows={rows}", flush=True)
                 n_adj += safe("adj_close", sym, recompute_adj_close, conn, sym) or 0

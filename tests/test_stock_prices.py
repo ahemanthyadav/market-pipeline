@@ -292,6 +292,26 @@ class DailyRun(unittest.TestCase):
         kinds = {p[2] for q, p in conn.log if q.startswith("INSERT INTO price_anomalies")}
         self.assertEqual(kinds, {"history_restated"})
 
+    def test_full_replace_deletes_date_range_to_clear_orphan_bars(self):
+        """2026-12-26: split/restatement resync range-deletes [min_ts, max_ts] so
+        orphan bars Yahoo omits after a split (e.g. Sunday Muhurat 2026-11-08)
+        cannot survive at pre-split prices."""
+        conn = FakeConn()
+        df = bars(["2026-11-06", "2026-11-09"], tz="Asia/Kolkata")
+        self.assertEqual(sp.write_symbol(conn, "BOSCHLTD.NS", df, "stock_prices_split",
+                                         full_replace=True), 2)
+        range_dels = [(q, p) for q, p in conn.log
+                      if q.startswith("DELETE FROM stock_prices") and "ts >=" in q]
+        self.assertEqual(len(range_dels), 1)
+        self.assertEqual(range_dels[0][1], (
+            "BOSCHLTD.NS",
+            dt.datetime(2026, 11, 6, tzinfo=UTC),
+            dt.datetime(2026, 11, 9, tzinfo=UTC),
+        ))
+        point_dels = [q for q, _p in conn.log
+                      if q.startswith("DELETE FROM stock_prices") and "ts=%s" in q]
+        self.assertEqual(point_dels, [])
+
 
 class AdjSeries(unittest.TestCase):
     D = [dt.datetime(2026, 1, d, tzinfo=UTC) for d in (5, 6, 7, 8)]

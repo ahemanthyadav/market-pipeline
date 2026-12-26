@@ -324,7 +324,7 @@ def fetch_prices(days=90):
     df = pd.DataFrame(data, columns=cols)
     for c in ["open", "high", "low", "close", "volume", "adj_close"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
-    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    df["ts"] = pd.to_datetime(df["ts"], format="ISO8601", utc=True)
     return df
 
 
@@ -343,7 +343,7 @@ def fetch_heartbeat():
     for c in ["rows_total", "max_age_hours"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
     for c in ["last_check", "last_data_ts"]:
-        df[c] = pd.to_datetime(df[c], utc=True, errors="coerce")
+        df[c] = pd.to_datetime(df[c], format="ISO8601", utc=True, errors="coerce")
     return df
 
 
