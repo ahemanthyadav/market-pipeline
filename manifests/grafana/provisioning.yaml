@@ -24,6 +24,15 @@ data:
           maxOpenConns: 5
           maxIdleConns: 2
           timescaledb: true
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://llm-prometheus.llm.svc.cluster.local:9090
+        isDefault: false
+        jsonData:
+          httpMethod: POST
+          timeInterval: "15s"
   dashboards.yaml: |
     apiVersion: 1
     providers:
@@ -79,8 +88,8 @@ data:
             title: Stale pipeline feed
             condition: B
             for: 0m
-            noDataState: OK
-            execErrState: OK
+            noDataState: Alerting
+            execErrState: Alerting
             data:
               - refId: A
                 relativeTimeRange:
@@ -134,7 +143,7 @@ data:
             condition: B
             for: 0m
             noDataState: OK
-            execErrState: OK
+            execErrState: Error
             data:
               - refId: A
                 relativeTimeRange:
@@ -188,7 +197,7 @@ data:
             condition: B
             for: 0m
             noDataState: OK
-            execErrState: OK
+            execErrState: Error
             data:
               - refId: A
                 relativeTimeRange:
@@ -247,7 +256,7 @@ data:
             condition: B
             for: 0m
             noDataState: OK
-            execErrState: OK
+            execErrState: Error
             data:
               - refId: A
                 relativeTimeRange:
@@ -301,7 +310,7 @@ data:
             condition: B
             for: 0m
             noDataState: OK
-            execErrState: OK
+            execErrState: Alerting
             data:
               - refId: A
                 relativeTimeRange:
@@ -357,7 +366,7 @@ data:
             condition: B
             for: 0m
             noDataState: OK
-            execErrState: OK
+            execErrState: Alerting
             data:
               - refId: A
                 relativeTimeRange:
@@ -407,14 +416,13 @@ data:
             labels:
               severity: warning
           # pg-backup staleness (2026-12-25, AR-11): fires when the latest ok
-          # pg-backup entry in job_runs is older than 36h (noDataState=OK until
-          # the first scheduled pg-backup writes its job_runs row).
+          # pg-backup entry in job_runs is older than 36h OR missing (noDataState=Alerting).
           - uid: pg-backup-stale
             title: Backup stale (>36h)
             condition: B
             for: 0m
-            noDataState: OK
-            execErrState: OK
+            noDataState: Alerting
+            execErrState: Alerting
             data:
               - refId: A
                 relativeTimeRange:

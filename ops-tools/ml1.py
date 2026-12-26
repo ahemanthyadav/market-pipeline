@@ -453,6 +453,18 @@ def main():
     if not (os.environ.get("PSQL_CMD") or os.environ.get("PGHOST")):
         sys.exit("set PSQL_CMD (workstation) or PGHOST/PGUSER/PGPASSWORD (in-cluster)")
     if a.cmd == "run":
+        if os.environ.get("PGHOST"):
+            try:
+                from mdjob import run_main, set_rows_written
+
+                def _run():
+                    n = run(days=a.days)
+                    set_rows_written(n)
+                    return 0
+
+                sys.exit(run_main("ml1-anomalies", _run))
+            except ImportError:
+                pass
         run(days=a.days)
     elif a.cmd == "show":
         show(limit=a.limit)

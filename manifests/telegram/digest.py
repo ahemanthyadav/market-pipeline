@@ -290,9 +290,18 @@ def main() -> int:
     finally:
         conn.close()
     rc = users.deliver(recipients, owner, build_message, send)
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(len(recipients) if rc == 0 else 0)
+    except Exception:
+        pass
     print(f"DIGEST-DONE recipients={len(recipients)} rc={rc}", flush=True)
     return rc
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        from mdjob import run_main   # one job_runs row per execution; never fails the job
+        sys.exit(run_main("telegram-digest", main))
+    except ImportError:
+        sys.exit(main())

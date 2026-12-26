@@ -34,7 +34,7 @@ spec:
               effect: NoSchedule
           containers:
             - name: scorer
-              image: local/marketdata-ml:v2
+              image: local/marketdata-ml:v3
               imagePullPolicy: Never
               command: ["python", "sentiment-score.py"]
               env:

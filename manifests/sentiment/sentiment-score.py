@@ -119,9 +119,18 @@ def main() -> int:
                 scored += 1
     conn.close()
     conn2.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(scored)
+    except Exception:
+        pass
     print(f"scored {scored} headlines into news_sentiment", flush=True)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        from mdjob import run_main   # one job_runs row per execution; never fails the job
+        sys.exit(run_main("sentiment-scorer", main))
+    except ImportError:
+        sys.exit(main())

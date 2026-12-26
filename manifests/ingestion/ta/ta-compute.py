@@ -109,6 +109,11 @@ def main() -> int:
                 computed += 1
     conn.close()
     conn2.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(computed)
+    except Exception:
+        pass
     print(f"computed indicators for {computed} tickers, skipped {skipped}",
           flush=True)
     if computed == 0:

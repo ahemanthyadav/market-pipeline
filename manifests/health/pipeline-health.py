@@ -177,6 +177,11 @@ def main() -> int:
                     print(f"{'llm_gateway':16s} fresh={str(ok):5s} (readiness probe)")
     finally:
         conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(len(FEEDS) + total_extra)
+    except Exception:
+        pass
     print(f"HEALTH-OK fresh={fresh_n}/{len(FEEDS) + total_extra}")
     return 0
 

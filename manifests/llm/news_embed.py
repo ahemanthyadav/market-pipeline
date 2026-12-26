@@ -219,6 +219,13 @@ def main() -> int:
         # From 2026-11-23 to 11-26 both embedding models were retired upstream and this job printed
         # "NEWS-EMBED-OK embedded=0" every night, exit 0. A run that could embed nothing is a failure.
         status, rc = ("NEWS-EMBED-FAIL", 1) if failed and done == 0 else ("NEWS-EMBED-OK", 0)
+        try:
+            if "/app" not in sys.path:
+                sys.path.append("/app")
+            from mdjob import set_rows_written
+            set_rows_written(done)
+        except Exception:
+            pass
         print(f"{status} embedded={done} grouped={grouped} last_24h={last_day} headlines in {stories} stories"
               + (" (stopped early: gateway unavailable)" if failed else ""), flush=True)
     # --- Langfuse: flush traces before exit ------------------------------
@@ -228,4 +235,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if "/app" not in sys.path:
+        sys.path.append("/app")
+    try:
+        from mdjob import run_main
+        sys.exit(run_main("news-embed", main))
+    except ImportError:
+        sys.exit(main())

@@ -15,5 +15,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -r
 # requirements.lock (AR-5): installed from the lock since v9 (2026-10-18).
 COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
-COPY digest.py bot.py alerts.py stocks.py openbb_cmd.py users.py resolver.py factcheck.py ask.py router.py nicknames.py voice.py langfuse_tracing.py ./
+COPY digest.py bot.py alerts.py stocks.py openbb_cmd.py users.py resolver.py factcheck.py ask.py router.py nicknames.py voice.py langfuse_tracing.py mdjob.py ./
 CMD ["python", "digest.py"]

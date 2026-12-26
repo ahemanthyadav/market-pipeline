@@ -1,8 +1,8 @@
-# Grafana (Phase 7). Single replica pinned to pi3 (kept off the fragile pi2
-# control-plane; TX2 is tainted for GPU work). Dashboards and datasource are
-# file-provisioned from ConfigMaps; runtime state (sqlite: dashboard versions,
-# users, alert silences) lives on the pi3 hostPath /var/lib/market-data/grafana,
-# so pod restarts lose only unsaved UI edits. Reach it tailnet-only via:
+# Grafana (Phase 7; moved pi3 -> minipc/N100 2026-12-22). Single replica pinned
+# to minipc (16 GB, amd64, frees ~300 MB on pi3). Dashboards and datasources
+# (TimescaleDB + Prometheus) are file-provisioned from ConfigMaps; runtime state
+# (sqlite: alert silences, users) lives on minipc hostPath /var/lib/market-data/grafana.
+# Reach it tailnet-only via:
 #   kubectl port-forward -n market-data svc/grafana 3000:3000
 apiVersion: apps/v1
 kind: Deployment
@@ -11,6 +11,8 @@ metadata:
   namespace: market-data
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: grafana
@@ -20,8 +22,21 @@ spec:
         app: grafana
     spec:
       nodeSelector:
-        kubernetes.io/hostname: pi3
+        kubernetes.io/hostname: minipc
+      tolerations:
+        - key: CriticalAddonsOnly
+          operator: Equal
+          value: "true"
+          effect: NoExecute
       automountServiceAccountToken: false   # uses no k8s API
+      initContainers:
+        - name: init-grafana-perms
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "mkdir -p /var/lib/grafana && chown -R 472:472 /var/lib/grafana"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/grafana
       containers:
         - name: grafana
           image: grafana/grafana:12.2.0

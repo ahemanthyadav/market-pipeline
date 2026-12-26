@@ -1,0 +1,296 @@
+# Cluster-wide Prometheus configuration & persistent Deployment (ADR 0033).
+# Extends llm-gateway's Prometheus in namespace `llm` with:
+#   - Persistent TSDB on TX2 SSD (/mnt/tx2-ssd/prometheus-data, 15d / 2GB retention)
+#   - external_labels: {cluster: pi-cluster} so Alertmanager inhibition matches
+#   - kube-state-metrics + kubernetes-apiservers (low-cardinality filtered) scrapes
+#   - ADR 0033 k8s-cluster-alerts + KubeJobFailed + node root/SSD disk alerts
+# Note: ../llm-gateway/manifests/prometheus.yaml carries only the LLM-only subset;
+# apply this manifest after any llm-gateway Prometheus update (or keep them synced).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-prometheus
+  namespace: llm
+  labels:
+    app: llm-prometheus
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: llm-prometheus
+  template:
+    metadata:
+      labels:
+        app: llm-prometheus
+    spec:
+      serviceAccountName: llm-prometheus
+      nodeSelector:
+        kubernetes.io/hostname: ahytx2-desktop
+      tolerations:
+        - key: gpu
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      initContainers:
+        - name: init-tsdb-perms
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "mkdir -p /prometheus && chown -R 65534:65534 /prometheus"]
+          volumeMounts:
+            - name: storage
+              mountPath: /prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.53.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9090
+              name: http
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time=15d"
+            - "--storage.tsdb.retention.size=2GB"
+            - "--web.console.libraries=/etc/prometheus/console_libraries"
+            - "--web.console.templates=/etc/prometheus/consoles"
+            - "--web.enable-lifecycle"
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+              readOnly: true
+            - name: storage
+              mountPath: /prometheus
+          resources:
+            requests:
+              memory: 256Mi
+              cpu: 100m
+            limits:
+              memory: 512Mi
+              cpu: 500m
+      volumes:
+        - name: config
+          configMap:
+            name: llm-prometheus-config
+        - name: storage
+          hostPath:
+            path: /mnt/tx2-ssd/prometheus-data
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llm-prometheus-config
+  namespace: llm
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        cluster: "pi-cluster"
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ["alertmanager.llm.svc.cluster.local:9093"]
+    rule_files:
+      - "/etc/prometheus/rules.yml"
+    scrape_configs:
+      - job_name: "llm-gateway"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["llm-gateway.llm.svc.cluster.local:4000"]
+      - job_name: "llm-redis"
+        static_configs:
+          - targets: ["llm-redis.llm.svc.cluster.local:9121"]
+      - job_name: "node-exporter"
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: instance
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: kubernetes_node
+          - source_labels: [__meta_kubernetes_node_address_InternalIP]
+            regex: (.+)
+            target_label: __address__
+            replacement: ${1}:9100
+      - job_name: "kube-state-metrics"
+        scrape_interval: 30s
+        static_configs:
+          - targets: ["kube-state-metrics.llm.svc.cluster.local:8080"]
+      - job_name: "kubernetes-apiservers"
+        scrape_interval: 30s
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: false
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: ["kubernetes.default.svc:443"]
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: "(up|apiserver_storage_objects|process_resident_memory_bytes|process_open_fds|etcd_object_counts|go_goroutines)"
+            action: keep
+  rules.yml: |
+    groups:
+      - name: llm-gateway-alerts
+        rules:
+          - alert: LLMGatewayDown
+            expr: up{job="llm-gateway"} == 0
+            for: 1m
+            labels:
+              severity: critical
+              service: llm-gateway
+            annotations:
+              summary: "LLM gateway is down"
+              description: "The llm-gateway scrape target has been down for more than 1 minute."
+
+          - alert: LLMGatewayHighErrorRate
+            expr: sum(rate(litellm_proxy_total_requests_metric_total{status_code=~"5.."}[5m])) > 0.1
+            for: 2m
+            labels:
+              severity: warning
+              service: llm-gateway
+            annotations:
+              summary: "LLM gateway high 5xx error rate"
+              description: "LLM gateway is returning 5xx errors at {{ $value | printf \"%.2f\" }} req/s over the last 5 minutes."
+
+          - alert: LLMGatewayHighLatency
+            expr: histogram_quantile(0.95, sum by (le) (rate(litellm_request_total_latency_metric_bucket[5m]))) > 30
+            for: 2m
+            labels:
+              severity: warning
+              service: llm-gateway
+            annotations:
+              summary: "LLM gateway high p95 latency"
+              description: "p95 LLM request latency is {{ $value | printf \"%.1f\" }}s over the last 5 minutes."
+
+          - alert: LLMGatewayFailover
+            expr: sum(increase(litellm_deployment_successful_fallbacks_total[5m])) > 0
+            for: 1m
+            labels:
+              severity: info
+              service: llm-gateway
+            annotations:
+              summary: "LLM gateway failover detected"
+              description: "LLM gateway failed over {{ $value | printf \"%.0f\" }} times in the last 5 minutes."
+
+          - alert: LLMGatewayFailedFallback
+            expr: sum(increase(litellm_deployment_failed_fallbacks_total[5m])) > 0
+            for: 1m
+            labels:
+              severity: warning
+              service: llm-gateway
+            annotations:
+              summary: "LLM gateway fallback failures detected"
+              description: "{{ $value | printf \"%.0f\" }} fallback attempt(s) failed in the last 5 minutes."
+
+      - name: llm-redis-alerts
+        rules:
+          - alert: LLMRedisDown
+            expr: up{job="llm-redis"} == 0
+            for: 1m
+            labels:
+              severity: critical
+              service: llm-gateway
+            annotations:
+              summary: "LLM Redis is down"
+              description: "The llm-redis scrape target has been down for more than 1 minute."
+
+      - name: llm-node-alerts
+        rules:
+          - alert: LLMNodeDown
+            expr: up{job="node-exporter"} == 0
+            for: 2m
+            labels:
+              severity: critical
+              service: cluster
+            annotations:
+              summary: "Node {{ $labels.instance }} is down"
+              description: "Node exporter on {{ $labels.instance }} has been down for more than 2 minutes."
+
+          - alert: LLMNodeHighMemory
+            expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.9
+            for: 5m
+            labels:
+              severity: warning
+              service: cluster
+            annotations:
+              summary: "Node {{ $labels.instance }} high memory usage"
+              description: "Memory usage on {{ $labels.instance }} is above 90% ({{ $value | humanizePercentage }})."
+
+          - alert: KubeNodeDiskFilling
+            expr: (1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"})) > 0.85
+            for: 10m
+            labels:
+              severity: warning
+              service: cluster
+            annotations:
+              summary: "Node {{ $labels.instance }} root filesystem > 85%"
+              description: "Root filesystem on {{ $labels.instance }} is {{ $value | humanizePercentage }} full (TX2 eMMC alert threshold)."
+
+      - name: k8s-cluster-alerts
+        rules:
+          - alert: KubeAPIServerDown
+            expr: up{job="kubernetes-apiservers"} == 0
+            for: 2m
+            labels:
+              severity: critical
+              service: cluster
+            annotations:
+              summary: "k3s API server is down"
+              description: "Prometheus cannot scrape kubernetes.default.svc:443 for > 2m. Check k3s service on minipc (ADR 0033)."
+
+          - alert: KubeNodeNotReady
+            expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+            for: 5m
+            labels:
+              severity: critical
+              service: cluster
+            annotations:
+              summary: "Node {{ $labels.node }} is NotReady"
+              description: "Kubernetes node {{ $labels.node }} has been NotReady for > 5m."
+
+          - alert: KubePodCrashLooping
+            expr: increase(kube_pod_container_status_restarts_total{namespace=~"market-data|llm|kube-system"}[15m]) >= 3
+            for: 5m
+            labels:
+              severity: warning
+              service: marketdata
+            annotations:
+              summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} crash-looping"
+              description: "Container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 15m."
+
+          - alert: KubePersistentVolumeFilling
+            expr: (1 - (node_filesystem_avail_bytes{mountpoint="/mnt/tx2-ssd"} / node_filesystem_size_bytes{mountpoint="/mnt/tx2-ssd"})) > 0.80
+            for: 10m
+            labels:
+              severity: warning
+              service: marketdata
+            annotations:
+              summary: "TX2 SSD (/mnt/tx2-ssd) > 80% full"
+              description: "TimescaleDB/image-archive SSD on TX2 is {{ $value | humanizePercentage }} full."
+
+          - alert: KubeJobFailed
+            expr: (max by (namespace, job_name) (kube_job_status_failed{namespace=~"market-data|llm"}) > 0) and on(namespace, job_name) ((time() - kube_job_status_start_time{namespace=~"market-data|llm"}) < 7200)
+            for: 5m
+            labels:
+              severity: warning
+              service: marketdata
+            annotations:
+              summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
+              description: "Kubernetes Job {{ $labels.job_name }} in {{ $labels.namespace }} failed within the last 2h. Inspect pod logs or job_runs."

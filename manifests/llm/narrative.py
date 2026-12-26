@@ -164,6 +164,13 @@ def main() -> int:
                             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                             (day, KIND, status, summary, model, attempts, detail, json.dumps(facts)))
         conn.close()
+        try:
+            if "/app" not in sys.path:
+                sys.path.append("/app")
+            from mdjob import set_rows_written
+            set_rows_written(1)
+        except Exception:
+            pass
         print(f"NARRATIVE-{status.upper()} day={day} model={model} attempts={attempts} {detail}", flush=True)
     # --- Langfuse: flush traces before exit ------------------------------
     flush()
@@ -172,4 +179,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if "/app" not in sys.path:
+        sys.path.append("/app")
+    try:
+        from mdjob import run_main
+        sys.exit(run_main("llm-narrative", main))
+    except ImportError:
+        sys.exit(main())

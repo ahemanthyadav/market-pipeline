@@ -105,6 +105,11 @@ def main() -> int:
         print("ERROR: zero headlines collected", flush=True)
         return 1
     stored = write_items(items)
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(stored)
+    except Exception:
+        pass
     print(f"stored {stored} new rows into raw_headlines", flush=True)
     return 0
 

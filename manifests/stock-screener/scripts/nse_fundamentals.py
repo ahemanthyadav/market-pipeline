@@ -382,6 +382,11 @@ def main() -> int:
             cur.execute("UPDATE job_state SET last_key=NULL WHERE job_name=%s", (JOB,))
         print("cursor cleared (full pass complete)", flush=True)
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(rows)
+    except Exception:
+        pass
     print(f"NSE-FUNDAMENTALS-OK symbols={done} warn={warn} filings={filings} rows={rows} "
           f"partial={'yes' if stopped else 'no'}", flush=True)
     return 0 if done or stopped else 1

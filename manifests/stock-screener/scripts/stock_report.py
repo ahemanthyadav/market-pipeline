@@ -456,6 +456,11 @@ def main() -> int:
                             "VALUES ('__sectors__', %s, %s)", (today, "\n".join(md)))
         print(f"sector analysis: {len(sector_rows)} sector rows", flush=True)
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(n_reports)
+    except Exception:
+        pass
     print(f"REPORT-OK reports={n_reports} digest={'yes' if digest_lines else 'no'}",
           flush=True)
     return 0 if n_reports else 1

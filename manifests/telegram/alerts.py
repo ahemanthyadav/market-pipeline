@@ -49,6 +49,11 @@ def main() -> int:
 
     rc = users.deliver(recipients, owner, make_text, send)
     sent = sum(1 for chat, _ in recipients if common + personal.get(chat, []))
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(sent if rc == 0 else 0)
+    except Exception:
+        pass
     if not sent:
         print("ALERTS-OK nothing changed — no message sent", flush=True)
     else:
@@ -57,4 +62,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        from mdjob import run_main   # one job_runs row per execution; never fails the job
+        sys.exit(run_main("telegram-alerts", main))
+    except ImportError:
+        sys.exit(main())

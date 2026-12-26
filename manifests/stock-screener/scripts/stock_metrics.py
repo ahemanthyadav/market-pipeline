@@ -129,6 +129,11 @@ def main() -> int:
             )
             conn.autocommit = True
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(written)
+    except Exception:
+        pass
     print(f"METRICS-OK computed={computed} skipped={skipped} rows={written} healed_days={healed}", flush=True)
     return 0 if computed else 1
 

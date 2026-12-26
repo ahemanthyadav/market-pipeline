@@ -83,7 +83,7 @@ Full TimescaleDB (`index_prices`, `fx_rates`, `bond_yields`, `interest_rates`, `
 
 ### How it runs
 CronJob `pg-backup` (01:30 America/Los_Angeles, pinned to pi3):
-- `pg_dump -h timescaledb -U "$DBUSER" -d postgres -Fc` (custom format; `DBUSER` comes from `PGUSER`, currently `postgres` until OS-8 owner cutover to `pg_backup_ro`)
+- `pg_dump -h timescaledb -U "$DBUSER" -d postgres -Fc` (custom format; `DBUSER` comes from `PGUSER`, currently `postgres` until OS-8 owner cutover to `backup_ro`)
 - Writes to pi3 USB SSD at `/var/lib/market-data/backups/` (hostPath)
 - Verifies before finalizing: size floor (half previous dump), `pg_restore -l` readable TOC, ≥100 entries, `index_prices` table data present
 - Atomic `mv` from `.tmp` to final name + `.sha256` sidecar
@@ -91,11 +91,11 @@ CronJob `pg-backup` (01:30 America/Los_Angeles, pinned to pi3):
 - `litellm` dump as best-effort sidecar
 - Records `job_runs` outcome (`job='pg-backup'`, `status='ok'|'fail'`) for Grafana `pg-backup-stale` alerting
 
-### OS-8: Switching `pg-backup` to least-privilege `pg_backup_ro` (owner-run)
-`31-backup-role.sql` in `manifests/timescaledb/schema-configmap.yaml` creates `pg_backup_ro` (`NOLOGIN`, granted `pg_read_all_data`, `CONNECT`, and `INSERT` on `public.job_runs`). Restore stays `postgres` superuser. To cut over:
+### OS-8: Switching `pg-backup` to least-privilege `backup_ro` (owner-run)
+`31-backup-role.sql` in `manifests/timescaledb/schema-configmap.yaml` creates `backup_ro` (`NOLOGIN`, granted `pg_read_all_data`, `CONNECT`, and `INSERT` on `public.job_runs`). Restore stays `postgres` superuser. To cut over:
 1. Apply the updated schema ConfigMap and run a one-shot schema Job (`kubectl apply -f manifests/timescaledb/schema-configmap.yaml` + run `schema-job.yaml` under a fresh name, e.g. `schema-backup-role-31`).
-2. Generate a random password, `ALTER ROLE pg_backup_ro LOGIN PASSWORD ...` via stdin (never echo), and create Secret `pg-backup-ro` (`password` key) in namespace `market-data`.
-3. In `manifests/backup/cronjob.yaml`, change `PGUSER` from `postgres` to `pg_backup_ro` and point `PGPASSWORD`'s `secretKeyRef.name` to `pg-backup-ro`, apply, and canary one manual Job (`kubectl -n market-data create job --from=cronjob/pg-backup pg-backup-ro-canary`).
+2. Generate a random password, `ALTER ROLE backup_ro LOGIN PASSWORD ...` via stdin (never echo), and create Secret `pg-backup-ro` (`password` key) in namespace `market-data`.
+3. In `manifests/backup/cronjob.yaml`, change `PGUSER` from `postgres` to `backup_ro` and point `PGPASSWORD`'s `secretKeyRef.name` to `pg-backup-ro`, apply, and canary one manual Job (`kubectl -n market-data create job --from=cronjob/pg-backup pg-backup-ro-canary`).
 
 ### Where copies live
 | Copy | Location | Retention | Purpose |

@@ -160,3 +160,4 @@ After each action:
 ## Changelog
 - 2026-12-23: Created from 2026-12-23 outage analysis
 - 2026-12-25: Recorded P3 k3s HA evaluation & decision (keep Option A: single N100 CP + watchdog + move Coolify to pve2; Option B rejected; Option C deferred with revisit triggers); updated P0/P1 completion dates
+- 2026-12-26: Codified cluster Prometheus + Alertmanager in `manifests/monitoring/{prometheus-cluster,alertmanager-config}.yaml` (persistent TX2 SSD TSDB 15d/2GB, `external_labels: {cluster: pi-cluster}`, `kube-state-metrics` + `kubernetes-apiservers` scrapes, 5 `k8s-cluster-alerts` incl. `KubeJobFailed`, `KubeNodeDiskFilling`, fixed `llm-prometheus-sd` SA binding and `voice-services` Telegram token); wired Prometheus datasource + `cluster-infra` dashboard into Grafana, hardened Grafana `execErrState`/`noDataState`, and deployed `nodewatch.sh` exponential backoff (15m→1h→6h→24h) on `pi0`

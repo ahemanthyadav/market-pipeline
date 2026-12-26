@@ -455,6 +455,11 @@ def main() -> int:
         with conn.cursor() as cur:
             cur.execute("UPDATE job_state SET last_key=NULL WHERE job_name=%s", (job,))
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(total_rows)
+    except Exception:
+        pass
     print(f"PRICES-OK mode={mode} fetched={done} warn={failed} rows={total_rows} "
           f"splits_resynced={resynced} anomalies={n_anom} adj_updated={n_adj} "
           f"na_close_retried={retry_ok}", flush=True)

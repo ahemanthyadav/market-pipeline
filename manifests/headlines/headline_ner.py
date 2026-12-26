@@ -233,6 +233,11 @@ def main() -> int:
         print(f"{done}/{len(headlines)}: entities={total_ent} events={total_evt}",
               flush=True)
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(total_ent + total_evt)
+    except Exception:
+        pass
     print(f"NER-OK headlines={done} with_entities={total_h} "
           f"entities={total_ent} events={total_evt}", flush=True)
     return 0 if done else 1

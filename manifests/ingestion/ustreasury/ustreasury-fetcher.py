@@ -81,6 +81,11 @@ def main() -> int:
         print("ERROR: zero rows fetched", flush=True)
         return 1
     written = write_rows(rows)
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(written)
+    except Exception:
+        pass
     print(f"wrote {written} rows into bond_yields", flush=True)
     return 0
 

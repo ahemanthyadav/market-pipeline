@@ -40,7 +40,7 @@ spec:
               imagePullPolicy: IfNotPresent
               env:
                 # OS-8: defaults to postgres until Secret pg-backup-ro is created out-of-band,
-                # then switch PGUSER -> pg_backup_ro and PGPASSWORD -> secretKeyRef pg-backup-ro.
+                # then switch PGUSER -> backup_ro and PGPASSWORD -> secretKeyRef pg-backup-ro.
                 - name: PGUSER
                   value: postgres
                 - name: PGPASSWORD
@@ -58,7 +58,14 @@ spec:
                   FILE=marketdata-$(date -u +%F).dump
                   TMP=.$FILE.tmp
                   trap 'rm -f "$TMP" /tmp/toc' EXIT
-                  fail() { echo "BACKUP-FAIL: $*"; exit 1; }
+                  fail() {
+                    echo "BACKUP-FAIL: $*"
+                    MSG=$(printf '%s' "$*" | tr "'" " " | cut -c1-500)
+                    psql -h timescaledb -U "${PGUSER:-postgres}" -d postgres -q -c \
+                      "INSERT INTO job_runs (job_name, started_at, ended_at, status, rows_written, error) VALUES ('pg-backup', now(), now(), 'fail', 0, '$MSG');" \
+                      >/dev/null 2>&1 || true
+                    exit 1
+                  }
 
                   DBUSER="${PGUSER:-postgres}"
                   pg_dump -h timescaledb -U "$DBUSER" -d postgres -Fc -f "$TMP"

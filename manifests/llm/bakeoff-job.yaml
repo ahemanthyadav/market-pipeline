@@ -17,7 +17,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: bakeoff
-          image: local/marketdata-light:v3
+          image: local/marketdata-light:v4
           imagePullPolicy: Never
           command: ["python", "/scripts/bakeoff.py"]
           env:

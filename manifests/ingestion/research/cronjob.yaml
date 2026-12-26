@@ -29,7 +29,7 @@ spec:
             runAsGroup: 1000
           containers:
             - name: research
-              image: local/marketdata-light:v3
+              image: local/marketdata-light:v4
               imagePullPolicy: Never
               command: ["python", "research-fetcher.py"]
               env:

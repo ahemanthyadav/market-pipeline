@@ -144,8 +144,20 @@ def main():
     if not (os.environ.get("PSQL_CMD") or os.environ.get("PGHOST")):
         sys.exit("set PSQL_CMD (workstation) or PGHOST/PGUSER/PGPASSWORD (in-cluster)")
     if a.cmd == "run":
-        run(symbols=a.symbols, days=a.days, horizon=a.horizon,
-            models=a.models.split(",") if a.models else None)
+        models_arg = a.models.split(",") if a.models else None
+        if os.environ.get("PGHOST"):
+            try:
+                from mdjob import run_main, set_rows_written
+
+                def _run():
+                    n = run(symbols=a.symbols, days=a.days, horizon=a.horizon, models=models_arg)
+                    set_rows_written(n)
+                    return 0
+
+                sys.exit(run_main("ml3-volatility", _run))
+            except ImportError:
+                pass
+        run(symbols=a.symbols, days=a.days, horizon=a.horizon, models=models_arg)
     elif a.cmd == "show":
         show(limit=a.limit)
 

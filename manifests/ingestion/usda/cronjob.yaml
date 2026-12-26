@@ -31,7 +31,7 @@ spec:
               effect: NoExecute
           containers:
             - name: fetcher
-              image: local/marketdata-openbb:v2
+              image: local/marketdata-openbb:v3
               imagePullPolicy: Never
               command: ["python", "usda-fetcher.py"]
               securityContext:

@@ -50,6 +50,35 @@ out=$(run);                                    check "stamps fresh again -> reco
 out=$(bash ops-tools/backup-stamp.sh nonsense 2>&1); check "backup-stamp rejects unknown names" "$?" 2
 unset NODEWATCH_STAMP_DIR
 
+echo "== ignored nodes & exponential backoff (ADR 0033)"
+out=$(NODEWATCH_IGNORE_NODES="orin1 orin2" NODEWATCH_TEST_DOWN="orin1 orin2" run)
+check "ignored offline nodes -> silent"        "$(has "$out" '^message:')" 0
+check "ignored nodes noted on stdout"          "$(has "$out" 'ignored: orin1 orin2')" 1
+out=$(NODEWATCH_IGNORE_NODES="orin1 orin2" NODEWATCH_TEST_DOWN="pi1 orin1" run)
+check "active node still alerts when orins ignored" "$(has "$out" 'DOWN → pi1$')" 1
+out=$(NODEWATCH_IGNORE_NODES="orin1 orin2" run)
+check "active node recovers -> recovered msg"  "$(has "$out" 'reachable again')" 1
+
+T0=1700000000
+out=$(NODEWATCH_NOW=$T0 NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff t=0 -> initial DOWN"            "$(has "$out" 'DOWN → pi2')" 1
+out=$(NODEWATCH_NOW=$((T0 + 600)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff t=+10m -> suppressed"           "$(has "$out" '^message:')" 0
+out=$(NODEWATCH_NOW=$((T0 + 900)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff t=+15m -> reminder #1"          "$(has "$out" 'reminder #1')" 1
+out=$(NODEWATCH_NOW=$((T0 + 900 + 1800)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff t=+45m -> suppressed (<1h)"     "$(has "$out" '^message:')" 0
+out=$(NODEWATCH_NOW=$((T0 + 900 + 3600)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff t=+75m -> reminder #2"          "$(has "$out" 'reminder #2')" 1
+out=$(NODEWATCH_NOW=$((T0 + 900 + 3600 + 21600)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff +6h -> reminder #3"             "$(has "$out" 'reminder #3')" 1
+out=$(NODEWATCH_NOW=$((T0 + 900 + 3600 + 21600 + 21600)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff +6h after #3 -> suppressed (<24h)" "$(has "$out" '^message:')" 0
+out=$(NODEWATCH_NOW=$((T0 + 900 + 3600 + 21600 + 86400)) NODEWATCH_TEST_DOWN="pi2" run)
+check "backoff +24h -> reminder #4"            "$(has "$out" 'reminder #4')" 1
+out=$(NODEWATCH_NOW=$((T0 + 200000)) run)
+check "backoff recovery resets state"          "$(has "$out" 'reachable again')" 1
+
 echo "== safety"
 out=$(NODEWATCH_TEST_DOWN="tx2" run --dry-run); check "dry-run never claims it sent"          "$(has "$out" '^sent')" 0
 out=$(NODEWATCH_TEST_DOWN="tx2" run);           check "no credentials -> prints, does not send" "$(has "$out" 'no Telegram credentials')" 1

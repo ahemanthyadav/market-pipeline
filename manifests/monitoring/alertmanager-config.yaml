@@ -1,0 +1,75 @@
+# Alertmanager ConfigMap template (namespace `llm`, ADR 0033).
+# Placeholder __TELEGRAM_CHAT_ID__ is rendered from live Secret `llm/llm-gateway-alerts`
+# by ops-tools/apply-alertmanager.sh so no personal chat ID lives in git.
+# Never `kubectl apply -f` this file directly.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: llm
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+    route:
+      group_by: ['alertname', 'cluster', 'service']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: llm-gateway
+      routes:
+        - receiver: llm-gateway
+          match:
+            service: llm-gateway
+        - receiver: marketdata
+          match:
+            service: marketdata
+        - receiver: marketdata
+          match:
+            service: cluster
+        - receiver: voice-services
+          match:
+            service: voice-services
+    receivers:
+      - name: llm-gateway
+        telegram_configs:
+          - bot_token_file: /etc/alertmanager/secrets/llm-gateway-alerts/bot-token
+            chat_id: __TELEGRAM_CHAT_ID__
+            parse_mode: HTML
+            message: |-
+              <b>[{{ .Status | toUpper }}] {{ .CommonLabels.severity | toUpper }}: {{ .CommonLabels.alertname }}</b>
+              {{- range .Alerts }}
+              • {{ .Annotations.summary }}{{ if .Annotations.description }} — {{ .Annotations.description }}{{ end }}
+              {{- end }}
+      - name: marketdata
+        telegram_configs:
+          - bot_token_file: /etc/alertmanager/secrets/model-watch-alerts/bot-token
+            chat_id: __TELEGRAM_CHAT_ID__
+            parse_mode: HTML
+            message: |-
+              <b>[{{ .Status | toUpper }}] {{ .CommonLabels.severity | toUpper }}: {{ .CommonLabels.alertname }}</b>
+              {{- range .Alerts }}
+              • {{ .Annotations.summary }}{{ if .Annotations.description }} — {{ .Annotations.description }}{{ end }}
+              {{- end }}
+      - name: voice-services
+        telegram_configs:
+          # Uses llm-gateway-alerts Telegram bot token (voice-api-token is the STT/TTS bearer token, not a Telegram bot token).
+          - bot_token_file: /etc/alertmanager/secrets/llm-gateway-alerts/bot-token
+            chat_id: __TELEGRAM_CHAT_ID__
+            parse_mode: HTML
+            message: |-
+              <b>[{{ .Status | toUpper }}] {{ .CommonLabels.severity | toUpper }}: {{ .CommonLabels.alertname }}</b>
+              {{- range .Alerts }}
+              • {{ .Annotations.summary }}{{ if .Annotations.description }} — {{ .Annotations.description }}{{ end }}
+              {{- end }}
+    inhibit_rules:
+      - source_match:
+          alertname: KubeAPIServerDown
+        target_match:
+          alertname: KubeNodeNotReady
+        equal: ['cluster']
+      - source_match:
+          alertname: KubeAPIServerDown
+        target_match:
+          alertname: LLMNodeDown
+        equal: ['cluster']

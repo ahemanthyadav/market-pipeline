@@ -185,6 +185,11 @@ def main() -> int:
                                 "ON CONFLICT DO NOTHING", (universe,))
                     print(f"{universe}: snapshot {cur.rowcount} rows", flush=True)
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(sum(total.values()))
+    except Exception:
+        pass
     if empty_after_fail:
         print(f"UNIVERSE-FAIL empty after fetch failure: {empty_after_fail}", flush=True)
         return 1

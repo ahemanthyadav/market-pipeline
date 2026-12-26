@@ -23,5 +23,5 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
     python -c "from transformers import AutoTokenizer, AutoModelForSequenceClassification; \
     AutoTokenizer.from_pretrained('ProsusAI/finbert', revision='${FINBERT_REVISION}'); \
     AutoModelForSequenceClassification.from_pretrained('ProsusAI/finbert', revision='${FINBERT_REVISION}')"
-COPY sentiment-score.py ./
+COPY sentiment-score.py mdjob.py ./
 CMD ["python", "sentiment-score.py"]

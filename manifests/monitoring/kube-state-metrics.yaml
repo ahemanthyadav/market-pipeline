@@ -130,15 +130,17 @@ spec:
       port: 8080
       targetPort: 8080
 ---
-# Read-only service discovery RBAC for llm-prometheus in namespace llm
+# Read-only service discovery + apiserver metrics RBAC for llm-prometheus in namespace llm
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: llm-prometheus-sd
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "services", "endpoints", "pods"]
+    resources: ["nodes", "nodes/metrics", "services", "endpoints", "pods"]
     verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -150,5 +152,5 @@ roleRef:
   name: llm-prometheus-sd
 subjects:
   - kind: ServiceAccount
-    name: default
+    name: llm-prometheus
     namespace: llm

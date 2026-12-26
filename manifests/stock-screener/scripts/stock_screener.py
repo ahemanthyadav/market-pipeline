@@ -424,6 +424,11 @@ def main() -> int:
             res = run_universe(conn, universe, today, limit)  # retry once, idempotent
         total = tuple(a + b for a, b in zip(total, res))
     conn.close()
+    try:
+        from mdjob import set_rows_written
+        set_rows_written(total[0])
+    except Exception:
+        pass
     print(f"SCREENER-OK scored={total[0]} eligible={total[1]} "
           f"shortlisted={total[2]} fund_source={FUND_SOURCE}{' dry_run' if DRY_RUN else ''}",
           flush=True)

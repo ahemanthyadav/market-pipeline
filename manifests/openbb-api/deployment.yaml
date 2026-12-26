@@ -2,7 +2,7 @@
 # Serves /api/v1/nasdaq/equity/{quote,profile}, /api/v1/news/company, etc.
 # Consumed over cluster-internal HTTP by telegram-bot (/openbb) on pi1 so pi1
 # (905 MB RAM) never has to import the ~850 MB OpenBB Python SDK in-process.
-# Reuses local/marketdata-openbb:v2 (already imported on minipc).
+# Reuses local/marketdata-openbb:v3 (already imported on minipc).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,7 +32,7 @@ spec:
         runAsGroup: 1000
       containers:
         - name: openbb-api
-          image: local/marketdata-openbb:v2
+          image: local/marketdata-openbb:v3
           imagePullPolicy: Never
           command: ["openbb-api", "--host", "0.0.0.0", "--port", "6900"]
           ports:

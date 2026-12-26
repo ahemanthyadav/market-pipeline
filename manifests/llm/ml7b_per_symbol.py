@@ -222,6 +222,13 @@ def main() -> int:
             cur.close()
         finally:
             conn.close()
+        try:
+            if "/app" not in sys.path:
+                sys.path.append("/app")
+            from mdjob import set_rows_written
+            set_rows_written(processed)
+        except Exception:
+            pass
         print(f"ML7B-OK processed={processed} skipped={skipped} failed={failed}", flush=True)
     # --- Langfuse: flush traces before exit ------------------------------
     flush()
@@ -230,4 +237,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if "/app" not in sys.path:
+        sys.path.append("/app")
+    try:
+        from mdjob import run_main
+        sys.exit(run_main("ml7b-per-symbol", main))
+    except ImportError:
+        sys.exit(main())

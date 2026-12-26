@@ -1,6 +1,6 @@
-# Pipeline health monitor (roadmap §3.1 heartbeat, v1). Runs 13:00 PST —
-# after ALL same-day feeders (yfinance-fetcher 22:30, stock-prices 23:30
-# previous night; stock-screener 02:15, nse-fetcher 11:15 same morning).
+# Pipeline health monitor (roadmap §3.1 heartbeat, v1). Runs every 6h
+# (01:00, 07:00, 13:00, 19:00 PT) so stale feeds, llm-gateway readiness, and
+# abandoned `running` job_runs rows (>12h) are caught within 6h rather than 24h.
 # Checks each feed's max(ts) freshness + row count and upserts one row per
 # feed into pipeline_heartbeat. Grafana/alerts key off `fresh`. Image is
 # node-local (Never pull) — import to pi1/pi2/pi3. Validate with:
@@ -11,7 +11,7 @@ metadata:
   name: pipeline-health
   namespace: market-data
 spec:
-  schedule: "0 13 * * *"
+  schedule: "0 1,7,13,19 * * *"
   timeZone: America/Los_Angeles   # explicit since 2026-11-19: without it the schedule follows the control plane's clock (UTC on the N100), which fetched Asian markets pre-open and lost a day
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
@@ -28,7 +28,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: health
-              image: local/marketdata-light:v3
+              image: local/marketdata-light:v4
               imagePullPolicy: Never
               command: ["python", "pipeline-health.py"]
               env:
