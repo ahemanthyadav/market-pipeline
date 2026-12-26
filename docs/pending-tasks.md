@@ -337,7 +337,7 @@ Both wired into bot.py COMMANDS + MENU, router SAFE_AI_COMMANDS, and nicknames.
      `kubectl -n market-data rollout restart deploy/telegram-bot` so the bot picks the token up too.
   2. `model-watch` Telegram alerts — `cd ../llm-gateway && ops/model-watch.sh install` (copies the two Telegram
      fields from `market-data/telegram-bot` into `llm/llm-gateway-alerts`, never printed).
-  3. Tailnet exposure of marketview + Grafana — the block under "OWNER-RUN: tailnet exposure" below.
+  3. ~~Tailnet exposure of marketview + Grafana~~ ✅ **2026-12-26 LIVE** on `pi1` (`tailscale serve --bg`: `:443` → `marketview:8080`, `:8443` → `grafana:3000`, tailnet-only).
   4. OS-8 backup role — `31-backup-role.sql` + `PGUSER`-parameterized `pg-backup` staged 2026-12-26; owner runs schema Job + `pg-backup-ro` Secret + `PGUSER` flip (`docs/backup-restore-runbook.md` §3).
   Phone checks (bot commands, one real voice note) are also yours.
 
@@ -562,20 +562,7 @@ each with a regression test that fails on the old code. **Deploy is still pendin
   only (no new deps, 192 MiB ceiling); hermetic tests added. Degrades gracefully if the service is down. Rides the next marketview
   image cycle (tag bump → v17, no-registry §6 cycle).
 - [x] ✅ 2026-12-26 **marketview `/ideas` cleanup & Phase 2 LIVE (`data:v20`):** (1) recorded the explicit `Buy / Hold / Sell` exception in `../marketview/AGENTS.md` rule 7 + `docs/IDEAS-ENTRY-SIGNALS.md`; (2) confirmed `feat/ideas-entry-signals` + `feat/kronos-overlay` merged into `master` (`93d7e83` pushed to `origin/master`, merged local branches deleted); (3) deployed Phase 2 `entry_signal` scorecard snapshots (`entry_signal.py` + `predictions.py` in `local/marketdata-data:v20` on `pi1`/`pi2`/`pi3`, parity-tested against `../marketview/app/signals.py`); live canary wrote 2,117 `entry_signal` rows/day across 5 universes (2026-12-20..25; 194 BUY / 1,706 HOLD / 217 SELL on 2026-12-25).
-- [ ] 🔑 **OWNER-RUN: tailnet exposure of marketview + Grafana** (feature wave #3, ADR 0028 §6 — the
-  agent permission system refuses to widen network exposure, by design). pi1 is on the tailnet.
-  From the workstation (resolves the ClusterIPs, then configures serve on pi1 over ssh):
-  ```bash
-  export KUBECONFIG=~/.kube/pi-cluster.yaml
-  MV=$(kubectl -n market-data get svc marketview -o jsonpath='{.spec.clusterIP}')
-  GF=$(kubectl -n market-data get svc grafana    -o jsonpath='{.spec.clusterIP}')
-  ssh pi1@pi1 "sudo tailscale serve --bg --https=443  http://$MV:8080 && \
-               sudo tailscale serve --bg --https=8443 http://$GF:3000"
-  ```
-  Then `https://pi1.<tailnet>.ts.net/` (marketview) and `:8443` (Grafana) from any tailnet device.
-  If `serve` asks for HTTPS certs, enable MagicDNS + HTTPS in the Tailscale admin console first.
-  ClusterIPs survive pod restarts but not Service recreation — re-run the block if a svc is ever
-  recreated (`tailscale serve status` shows the config; `tailscale serve reset` clears it).
+- [x] ✅ 2026-12-26 **Tailnet exposure of marketview + Grafana LIVE on `pi1`** (owner-approved, feature wave #3, ADR 0028 §6). Configured `tailscale serve --bg` on `pi1` (tailnet-only HTTPS): `:443` → `marketview` ClusterIP `:8080` (`https://pi1.<tailnet>.ts.net/`) and `:8443` → `grafana` ClusterIP `:3000` (`https://pi1.<tailnet>.ts.net:8443/`). Verified live over Tailscale HTTPS (`/ping`, `/`, `/ideas`, `chart.js` SHA256, Grafana `/api/health`). ClusterIPs survive pod restarts, not Service recreation — re-run `tailscale serve` if a Service is ever recreated (`tailscale serve status` / `tailscale serve reset`). Unblocks optional `marketview` deep-links on Telegram `/stock` cards.
 - [x] ✅ 2026-11-13 **orin2 in service** — owner supplied its sudo password (kept out of every file; `runcmd.py` via the
   `SSH_PASS` override). Imported `marketdata-data:v7` + `marketdata-light:v1` (the only images unpinned jobs use;
   label `hardware=orin-gpu` keeps the `hardware=gpu` jobs off it), uncordoned, and canaried `fx-fetcher` + `factors-fetcher`
