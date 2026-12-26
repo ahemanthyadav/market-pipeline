@@ -1,0 +1,66 @@
+# Weekly classification & factor calibration loop (EV-18 measured confidence +
+# ADR 0033 calibration_metrics + __calibration__ report).
+# Runs Sundays 13:00 America/Los_Angeles (after prediction-tracker 02:40 and
+# accuracy-check 12:30). Reuses local/marketdata-data:v21 with ConfigMap
+# classifier-loop-script (shipped via ops-tools/apply-classifier-loop.sh).
+# Validate with:
+#   kubectl create job -n market-data classifier-loop-validate --from=cronjob/classifier-loop
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: classifier-loop
+  namespace: market-data
+spec:
+  schedule: "0 13 * * 0"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+          containers:
+            - name: classifier-loop
+              image: local/marketdata-data:v21
+              imagePullPolicy: Never
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              command: ["python", "/scripts/classifier_loop.py", "run", "--horizon", "auto"]
+              env:
+                - name: PYTHONPATH
+                  value: /app
+                - name: PGHOST
+                  value: timescaledb.market-data.svc.cluster.local
+                - name: PGUSER
+                  value: pipeline_rw
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: pipeline-db-rw
+                      key: password
+                - name: PGDATABASE
+                  value: postgres
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+              resources:
+                requests: {memory: 128Mi, cpu: 100m}
+                limits: {memory: 384Mi, cpu: 500m}
+          volumes:
+            - name: script
+              configMap:
+                name: classifier-loop-script

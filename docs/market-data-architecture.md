@@ -1,7 +1,7 @@
 # Market Data Pipeline — System Architecture
 
 > **Status:** live in production on the home k3s cluster. Reconciled with `manifests/` **2026-12-25**
-> (45 CronJobs in `manifests/`; `ops-tools/workloads.py --check` keeps the tables honest).
+> (46 CronJobs in `manifests/`; `ops-tools/workloads.py --check` keeps the tables honest).
 > **Live state (2026-12-25):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers,
 > Pi kubelet memory protection F6 active; Orins run voice-services standalone, no k3s). `grafana`, `openbb-api`
 > (`:6900`), `kube-state-metrics` (`llm` ns), and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v3`, amd64)
@@ -88,7 +88,7 @@ flowchart LR
     end
 
     subgraph K8S["k3s cluster · namespace market-data · Tailscale-only perimeter"]
-        JOBS["45 CronJobs + Deployments<br/>(fetchers · scorers · screener chain · openbb-api · telegram)"]
+        JOBS["46 CronJobs + Deployments<br/>(fetchers · scorers · screener chain · openbb-api · telegram)"]
         TSDB[("TimescaleDB 2.30.1-pg16<br/>single instance · TX2 sda4 SSD")]
         GRAF["Grafana 12 (minipc)<br/>11 dashboards · alert rules"]
         TGB["Telegram digest CronJob +<br/>two-way listener Deployment (pi1, v56)"]
@@ -276,7 +276,7 @@ whole DB via `pg_dump`.*
 |---|---|---|
 | Orchestration | k3s (server v1.37.2+k3s1 on minipc/N100; TX2 agent pinned v1.35.3+k3s1) | Whole cluster |
 | DNS | Pi-hole v6.4.3 + unbound | pi0 |
-| Scheduling | k3s CronJobs (45 live); no workflow engine by design (worker RAM) | Pi workers / TX2 |
+| Scheduling | k3s CronJobs (46 live); no workflow engine by design (worker RAM) | Pi workers / TX2 |
 | Storage | TimescaleDB 2.30.1-pg16 (Postgres 16.15) | TX2, sda4 SSD |
 | Ingestion | Python 3.12-slim images: `yfinance`, `pandas`, `psycopg[binary]`, `feedparser`, `fredapi` | Pi workers |
 | Sentiment/NLP | FinBERT on CPU (TX2 inference needs no GPU at this volume) | TX2 only |
@@ -656,6 +656,7 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | news-embed | 0 1 * * * | local/marketdata-light:v5 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
 | ml1-anomalies | 0 14 * * * | local/marketdata-data:v21 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
 | ml3-volatility | 0 3 * * * | local/marketdata-data:v21 | vol_forecasts — ML-3: EWMA + GARCH(1,1) + GJR-GARCH volatility forecasts |
+| classifier-loop | 0 13 * * 0 | local/marketdata-data:v21 | calibration_metrics + stock_reports `__calibration__` (EV-18 measured confidence + factor/archetype calibration via ConfigMap) |
 | pg-backup | 30 1 * * * | timescale/timescaledb:2.30.1-pg16 (pi3) | pi3 SSD dumps |
 | pipeline-health | 0 1,7,13,19 * * * | local/marketdata-light:v5 | pipeline_heartbeat (v7: 19 feeds incl. rbi, headline_embeddings, factor_returns, prediction_outcomes; sweeps stale `running` job_runs >12h every 6h) |
 | intraday-fetcher | 10 * * * * | local/marketdata-data:v21 | fx_rates (hourly FX) + intraday_prices (GC/SI/CL/DXY) |

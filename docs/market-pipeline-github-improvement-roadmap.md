@@ -1632,7 +1632,7 @@ research workflow matures.
 
 ### What not to do yet
 
--   Do not migrate all 45 CronJobs to Dagster.
+-   Do not migrate all 46 CronJobs to Dagster.
 -   Do not introduce a second database warehouse.
 -   Do not deploy both Soda and Great Expectations.
 -   Do not deploy multiple backtesting frameworks before defining a

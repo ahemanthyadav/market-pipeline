@@ -28,7 +28,7 @@ This plan covers **selective integration** of FinRobot V2's high-value component
 ```
 FinRobot V2 Layer              →  marketdata Equivalent  →  Integration Action
 ──────────────────────────────────────────────────────────────────────────────
-Data Providers (7, failover)   →  45 CronJob fetchers     →  Pattern only (health table)
+Data Providers (7, failover)   →  46 CronJobs fetchers     →  Pattern only (health table)
 Compute Operators (26+6 audit) →  valuation.py (15 meth)  →  PORT + RECONCILE
 Audit Operators (6)            →  factcheck.py            →  EXTEND factcheck
 Agent Orchestration            →  market-analyst (LangGraph)  →  DO NOT INTEGRATE

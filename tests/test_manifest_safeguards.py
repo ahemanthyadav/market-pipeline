@@ -24,7 +24,7 @@ def cronjobs():
 
 class Safeguards(unittest.TestCase):
     def test_found_all(self):
-        self.assertEqual(len(list(cronjobs())), 45)  # … +9 non-duplicate OpenBB providers on minipc 12-25 (7 duplicate OpenBB manifests removed; fetch-data, edgar-fetcher, sdmx-fetcher deleted 12-25)
+        self.assertEqual(len(list(cronjobs())), 46)  # … +9 non-duplicate OpenBB providers on minipc 12-25 +1 weekly classifier-loop 12-26
 
     def test_each_cronjob(self):
         for path, cj in cronjobs():

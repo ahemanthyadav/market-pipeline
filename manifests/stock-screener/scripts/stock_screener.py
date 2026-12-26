@@ -51,6 +51,82 @@ def pct_rank(s: pd.Series, negate=False) -> pd.Series:
 
 SECTOR_NEUTRAL = os.environ.get("SECTOR_NEUTRAL", "0").strip().lower()
 REGIME_TILT = os.environ.get("REGIME_TILT", "0").strip().lower()
+# Live-price repricing of weekly Yahoo ratio snapshots (pe, pb, ev_ebitda, market_cap)
+# to today's adjusted close — removes 0–6 day staleness lag while keeping factor
+# definitions and composite weights unchanged. Set REPRICE_VALUE=0 for A/B diff.
+REPRICE_VALUE = os.environ.get("REPRICE_VALUE", "1").strip().lower() not in ("0", "false", "no")
+RATIO_METRICS = ("pe", "pb", "ev_ebitda", "market_cap")
+
+RATIO_SNAP_SQL = """
+    SELECT r.symbol,
+           p_now.adj_close AS px_now,
+           p_snap.adj_close AS px_snap
+    FROM (
+        SELECT symbol, max(ts) AS snap_ts
+        FROM stock_fundamentals
+        WHERE symbol = ANY(%s)
+          AND metric = ANY(%s)
+          AND ts >= %s - interval '45 days' AND ts <= %s
+          AND filing_published_at <= %s
+        GROUP BY symbol
+    ) r
+    LEFT JOIN LATERAL (
+        SELECT adj_close FROM stock_prices
+        WHERE symbol = r.symbol
+          AND ts >= %s - interval '10 days' AND ts <= %s
+          AND adj_close > 0
+        ORDER BY ts DESC LIMIT 1
+    ) p_now ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT adj_close FROM stock_prices
+        WHERE symbol = r.symbol
+          AND ts >= r.snap_ts - interval '10 days' AND ts <= r.snap_ts
+          AND adj_close > 0
+        ORDER BY ts DESC LIMIT 1
+    ) p_snap ON TRUE
+"""
+
+
+def reprice_ratios(f: dict, px_now, px_snap) -> dict:
+    """Reprice weekly Yahoo ratio snapshots (pe, pb, ev_ebitda, market_cap) from
+    snapshot-day adj_close (`px_snap`) to today's adj_close (`px_now`). Pure.
+
+    Uses adj_close so splits and dividends between Saturday's snapshot and today
+    never distort the scale factor `k = px_now / px_snap`. Clamps out implausible
+    jumps outside [0.2, 5.0] and scales EV/EBITDA by EV_live / EV_snap when debt
+    and market cap are known (debt stays fixed while equity scales with price).
+    """
+    out = dict(f)
+    if not px_now or not px_snap or px_now <= 0 or px_snap <= 0:
+        return out
+    k = float(px_now) / float(px_snap)
+    if not (0.2 <= k <= 5.0) or abs(k - 1.0) < 1e-9:
+        return out
+    mcap_snap = out.get("market_cap")
+    if out.get("pe") is not None and out["pe"] > 0:
+        out["pe"] = out["pe"] * k
+    if out.get("pb") is not None and out["pb"] > 0:
+        out["pb"] = out["pb"] * k
+    if mcap_snap is not None and mcap_snap > 0:
+        out["market_cap"] = mcap_snap * k
+    if out.get("ev_ebitda") is not None and out["ev_ebitda"] > 0:
+        if mcap_snap is not None and mcap_snap > 0:
+            debt = float(out.get("total_debt") or 0.0)
+            cash = float(out.get("cash_and_equivalents") or 0.0)
+            net_debt = max(debt - cash, 0.0)
+            ev_snap = float(mcap_snap) + net_debt
+            ev_live = float(mcap_snap) * k + net_debt
+            ev_scale = (ev_live / ev_snap) if (ev_snap > 0 and ev_live > 0) else k
+        else:
+            ev_scale = k
+        out["ev_ebitda"] = out["ev_ebitda"] * ev_scale
+    return out
+
+
+def ratio_price_scales(cur, symbols, as_of):
+    """{symbol: (px_now, px_snap)} from bounded stock_prices scans (rule 9)."""
+    cur.execute(RATIO_SNAP_SQL, (symbols, list(RATIO_METRICS), as_of, as_of, as_of, as_of, as_of))
+    return {sym: (px_now, px_snap) for sym, px_now, px_snap in cur.fetchall()}
 
 
 def regime_weights(regime_state: str | None = None) -> dict[str, float]:
@@ -266,6 +342,7 @@ def run_universe(conn, universe, today, limit):
         if not symbols:
             return (0, 0, 0)
         fund = latest_fundamentals(cur, symbols, today)
+        price_scales = ratio_price_scales(cur, symbols, today) if REPRICE_VALUE else {}
         mets, stamps = latest_metrics(cur, symbols)
         rev = annual_series(cur, symbols, "total_revenue", today, 3)
         eps = annual_series(cur, symbols, "eps", today, 1)
@@ -281,7 +358,10 @@ def run_universe(conn, universe, today, limit):
 
         rows = []
         for sym in symbols:
-            f, m = fund.get(sym, {}), mets.get(sym, {})
+            f = fund.get(sym, {})
+            if REPRICE_VALUE and sym in price_scales:
+                f = reprice_ratios(f, *price_scales[sym])
+            m = mets.get(sym, {})
             ts = stamps.get(sym)
             if not ts:
                 continue

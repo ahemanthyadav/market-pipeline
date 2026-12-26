@@ -37,21 +37,94 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Reuse canonical classification functions from telegram/stocks.py
+# Reuse canonical classification functions from telegram/stocks.py when present
+# (workstation/tests); fall back to identical self-contained definitions when
+# running standalone in-cluster via ConfigMap on local/marketdata-data.
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO / "manifests" / "telegram"))
-from stocks import (  # noqa: E402
-    FINANCIAL_SECTORS,
-    MB_MAX_DEBT_EQUITY,
-    MB_MAX_PEG,
-    MB_MIN_GROWTH,
-    MB_MIN_ROE,
-    MB_SIZE_CUT,
-    academic_archetype,
-    academic_composite,
-    cagr,
-    stock_archetype,
-)
+try:
+    from stocks import (  # noqa: E402
+        FINANCIAL_SECTORS,
+        MB_MAX_DEBT_EQUITY,
+        MB_MAX_PEG,
+        MB_MIN_GROWTH,
+        MB_MIN_ROE,
+        MB_SIZE_CUT,
+        academic_archetype,
+        academic_composite,
+        cagr,
+        stock_archetype,
+    )
+except ImportError:
+    FINANCIAL_SECTORS = {
+        "Financial Services", "Financials", "Banks", "Banking", "Insurance",
+        "Capital Markets", "NBFC",
+    }
+    MB_MIN_GROWTH = 0.15
+    MB_MIN_ROE = 0.15
+    MB_MAX_DEBT_EQUITY = 1.0
+    MB_MAX_PEG = 2.0
+    MB_SIZE_CUT = 0.70
+
+    def cagr(series, years=3):
+        if not series or len(series) < 2:
+            return None
+        latest_ts, latest_v = series[0]
+        old_ts, old_v = series[min(years, len(series) - 1)]
+        if not old_v or old_v <= 0 or not latest_v or latest_v <= 0:
+            return None
+        yrs = max((latest_ts - old_ts).days / 365.25, 1.0)
+        return (latest_v / old_v) ** (1.0 / yrs) - 1.0
+
+    def stock_archetype(factors):
+        v, qu, g, mo, r = [(x if x is not None else 0.5) for x in factors]
+        if qu >= 0.70 and g >= 0.65 and r >= 0.55:
+            return "Quality Compounder"
+        if g >= 0.70 and v >= 0.55 and qu >= 0.55:
+            return "GARP"
+        if v >= 0.75 and qu >= 0.50:
+            return "Deep Value"
+        if mo >= 0.75 and g >= 0.55:
+            return "Momentum Leader"
+        if g >= 0.75 and v < 0.35:
+            return "High-Growth Speculative"
+        if r >= 0.70 and qu >= 0.65:
+            return "Defensive Quality"
+        if v >= 0.70 and mo >= 0.60 and qu < 0.45:
+            return "Turnaround / Cyclical"
+        if v >= 0.65 and qu < 0.35 and mo < 0.40:
+            return "Value Trap"
+        if qu < 0.35 and r < 0.35:
+            return "High-Risk / Stressed"
+        if (v + qu + g + mo + r) / 5.0 < 0.38 and max(v, qu, g, mo, r) < 0.65:
+            return "Lagging / Weak"
+        return "Balanced"
+
+    def academic_composite(factors):
+        vals = [(x if x is not None else 0.5) for x in factors]
+        return (sum(vals) / len(vals)) * 100.0 if vals else 50.0
+
+    def academic_archetype(factors):
+        v, qu, g, mo, r = [(x if x is not None else 0.5) for x in factors]
+        if qu >= 0.70 and r >= 0.60 and mo >= 0.50:
+            return "QMJ + BAB Compounder (Asness 2019 / Frazzini 2014)"
+        if v >= 0.70 and qu >= 0.60:
+            return "Piotroski-Filtered Value (Piotroski 2000 / Novy-Marx 2013)"
+        if v >= 0.65 and mo >= 0.65:
+            return "Value × Momentum Crossover (Asness et al. 2013)"
+        if g >= 0.70 and qu >= 0.60:
+            return "Mohanram G-Score Growth (Mohanram 2005)"
+        if mo >= 0.75 and r >= 0.45:
+            return "Jegadeesh-Titman Momentum (Jegadeesh & Titman 1993)"
+        if r >= 0.75 and qu >= 0.55 and v >= 0.45:
+            return "Conservative Low-Vol (van Vliet 2018 / Ang 2006)"
+        if g >= 0.65 and v < 0.35 and qu < 0.50:
+            return "Unprofitable Glamour Risk (Lakonishok 1994)"
+        if (v >= 0.65 and qu < 0.35 and mo < 0.40) or (qu < 0.35 and r < 0.35):
+            return "Distress / Value-Trap Puzzle (Campbell et al. 2008)"
+        if (v + qu + g + mo + r) / 5.0 < 0.38 and max(v, qu, g, mo, r) < 0.65:
+            return "Bottom-Quintile Factor Lag"
+        return "1/N Factor-Neutral (DeMiguel 2009)"
 
 OUT = "out/classifier_loop"
 FACTORS = ("value", "quality", "growth", "momentum", "risk")
@@ -600,15 +673,40 @@ def _q(s):
     return "'" + str(s).replace("'", "'\"'\"'") + "'"
 
 
+_PG_CONN = None
+
+
+def _pg_conn():
+    global _PG_CONN
+    if _PG_CONN is None or _PG_CONN.closed:
+        import psycopg
+        _PG_CONN = psycopg.connect(autocommit=True, connect_timeout=30)
+    return _PG_CONN
+
+
 def psql(sql):
+    """Run SQL via $PSQL_CMD (workstation) or native psycopg (in-cluster via PG* env)."""
     cmd = os.environ.get("PSQL_CMD")
-    if not cmd:
-        sys.exit("set PSQL_CMD (see module docstring)")
-    out = subprocess.run(
-        cmd + " -v ON_ERROR_STOP=1 -At -F,",
-        input=sql, shell=True, check=True, capture_output=True, text=True,
-    )
-    return out.stdout
+    if cmd:
+        out = subprocess.run(
+            cmd + " -v ON_ERROR_STOP=1 -At -F,",
+            input=sql, shell=True, check=True, capture_output=True, text=True,
+        )
+        return out.stdout
+    if not os.environ.get("PGHOST"):
+        sys.exit("set PSQL_CMD (workstation) or PGHOST/PGUSER/PGPASSWORD (in-cluster)")
+    with _pg_conn().cursor() as cur:
+        cur.execute(sql)
+        if cur.description is None:
+            return (cur.statusmessage or "") + "\n"
+        rows = cur.fetchall()
+        if not rows:
+            return ""
+        return "\n".join(
+            ",".join("" if v is None else ("t" if v is True else "f" if v is False else str(v))
+                     for v in row)
+            for row in rows
+        ) + "\n"
 
 
 def fetch_resolved_scores(horizon=91, days=365):
@@ -786,7 +884,25 @@ def write_report_to_db(report_md):
     psql(sql)
 
 
-def run(horizon=91, days=365, write_db=True):
+def available_horizons(days=365, min_rows=50):
+    """Return sorted resolved horizons in (30, 91, 182) with >= min_rows screener_rank outcomes."""
+    sql = (
+        f"SELECT horizon_days, count(*) FROM prediction_outcomes "
+        f"WHERE kind = 'screener_rank' AND ts >= now() - interval '{int(days)} days' "
+        f"GROUP BY 1 HAVING count(*) >= {int(min_rows)} ORDER BY 1"
+    )
+    raw = psql(sql)
+    out = []
+    for line in raw.strip().splitlines():
+        parts = line.split(",")
+        if parts and parts[0].strip().isdigit():
+            h = int(parts[0].strip())
+            if h in (30, 91, 182):
+                out.append(h)
+    return out
+
+
+def run(horizon=91, days=365, write_db=True, write_report=True, write_files=True):
     records = fetch_resolved_scores(horizon=horizon, days=days)
     f_eval = evaluate_factors(records)
     a_eval = evaluate_archetypes(records)
@@ -795,24 +911,46 @@ def run(horizon=91, days=365, write_db=True):
     md = render_calibration_report(f_eval, a_eval, mb_eval, cal, horizon=horizon)
     metric_rows = build_calibration_metric_rows(f_eval, a_eval, mb_eval, cal, horizon=horizon)
 
-    os.makedirs(OUT, exist_ok=True)
-    today = dt.date.today().isoformat()
-    md_path = f"{OUT}/report-{today}.md"
-    json_path = f"{OUT}/calibration-{today}.json"
-    with open(md_path, "w", encoding="utf-8") as f:
-        f.write(md)
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(
-            {"factors": f_eval["overall"], "archetypes": a_eval["cohorts"],
-             "academic_archetypes": a_eval.get("academic_cohorts", {}),
-             "calibration": cal, "warnings": f_eval["warnings"] + a_eval["warnings"]},
-            f, indent=2, default=str,
-        )
+    md_path = "(in-memory)"
+    if write_files:
+        try:
+            os.makedirs(OUT, exist_ok=True)
+            today = dt.date.today().isoformat()
+            md_path = f"{OUT}/report-{today}.md"
+            json_path = f"{OUT}/calibration-{today}.json"
+            with open(md_path, "w", encoding="utf-8") as f:
+                f.write(md)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {"factors": f_eval["overall"], "archetypes": a_eval["cohorts"],
+                     "academic_archetypes": a_eval.get("academic_cohorts", {}),
+                     "calibration": cal, "warnings": f_eval["warnings"] + a_eval["warnings"]},
+                    f, indent=2, default=str,
+                )
+        except OSError:
+            pass  # read-only container rootfs (non-root pod) — DB write is primary
     if write_db:
-        write_report_to_db(md)
+        if write_report:
+            write_report_to_db(md)
         write_calibration_metrics(metric_rows)
-    print(f"CLASSIFIER-LOOP-OK records={len(records)} rows={len(metric_rows)} report={md_path}", flush=True)
-    return md
+    print(f"CLASSIFIER-LOOP-OK horizon={horizon} records={len(records)} "
+          f"rows={len(metric_rows)} report={md_path}", flush=True)
+    return len(metric_rows)
+
+
+def run_auto(days=365, write_db=True):
+    """Run every mature horizon in (30, 91, 182); write longest horizon's report to __calibration__."""
+    horizons = available_horizons(days=days)
+    if not horizons:
+        print("CLASSIFIER-LOOP-OK horizons=none (waiting for resolved outcomes)", flush=True)
+        return 0
+    total_rows = 0
+    longest = max(horizons)
+    for h in horizons:
+        total_rows += run(horizon=h, days=days, write_db=write_db,
+                          write_report=(h == longest),
+                          write_files=bool(os.environ.get("PSQL_CMD")))
+    return total_rows
 
 
 def show():
@@ -827,16 +965,31 @@ def main():
     ap = argparse.ArgumentParser(description="Continuous classification & factor calibration loop")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="evaluate resolved outcomes + write calibration report")
-    r.add_argument("--horizon", type=int, default=91, choices=(30, 91, 182))
+    r.add_argument("--horizon", default="91", choices=("30", "91", "182", "auto"))
     r.add_argument("--days", type=int, default=365)
     r.add_argument("--no-db", action="store_true", help="write local files only")
     sub.add_parser("show", help="display latest __calibration__ report from stock_reports")
     a = ap.parse_args()
     if a.cmd == "run":
-        run(horizon=a.horizon, days=a.days, write_db=not a.no_db)
+        if a.horizon == "auto":
+            n = run_auto(days=a.days, write_db=not a.no_db)
+        else:
+            n = run(horizon=int(a.horizon), days=a.days, write_db=not a.no_db,
+                    write_files=bool(os.environ.get("PSQL_CMD")) or a.no_db)
+        try:
+            from mdjob import set_rows_written
+            set_rows_written(n)
+        except Exception:
+            pass
     elif a.cmd == "show":
         show()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("PGHOST") and not os.environ.get("PSQL_CMD"):
+        if "/app" not in sys.path and os.path.isdir("/app"):
+            sys.path.insert(0, "/app")
+        from mdjob import run_main
+        sys.exit(run_main("classifier-loop", main))
+    sys.exit(main())
