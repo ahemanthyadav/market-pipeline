@@ -5,7 +5,7 @@
 > **Live state (2026-12-26):** 5 k3s nodes Ready (`minipc`/N100 control plane + `pi1`/`pi2`/`pi3`/`tx2` workers,
 > Pi kubelet memory protection F6 active; Orins run voice-services standalone, no k3s). `grafana`, `openbb-api`
 > (`:6900`), `loki`, `kube-state-metrics` (`llm` ns), and the **9 OpenBB CronJobs** (`local/marketdata-openbb:v3`, amd64)
-> are pinned to `minipc`; `telegram-bot` (`v58`) and `marketview` (`v19`) run on `pi1`; `alertmanager` and
+> are pinned to `minipc`; `telegram-bot` (`v59`) and `marketview` (`v19`) run on `pi1`; `alertmanager` and
 > `pg-backup` run on `pi3`; `timescaledb-0`, `llm-gateway`, and `llm-prometheus` run on `tx2`; `fluent-bit` and
 > `llm-node-exporter` run on 5/5 nodes. Floating Pi jobs run `local/marketdata-data:v22` (17 jobs),
 > `local/marketdata-rust:v3` (5 heavy pure-DB jobs, ADR 0034), and `local/marketdata-light:v5` (11 jobs).
@@ -653,8 +653,8 @@ layer (JOINs on ticker/symbol), not in DDL.*
 | ta-compute | 30 0 * * * | local/marketdata-rust:v3 | technical_indicators (Rust rewrite: 4–6 s / 7.4 MB RSS on pi2 vs 14.4 s / 97.9 MB Python) |
 | headline-ner | 45 0 * * * | local/marketdata-light:v5 (TX2 only) | headline_entities + headline_events (ADR 0010) |
 | rbi-fetcher | 0 7 * * * | local/marketdata-light:v5 | interest_rates (IN_* policy rates) + bond_yields (IN_GS_*) |
-| telegram-digest | 0 8 * * * (Asia/Kolkata) | local/telegram-digest:v58 (pinned pi1) | Telegram digest (read-only) |
-| telegram-alerts | 45 2 * * * (node-local) | local/telegram-digest:v58, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only; silent when nothing changed) |
+| telegram-digest | 0 8 * * * (Asia/Kolkata) | local/telegram-digest:v59 (pinned pi1) | Telegram digest (read-only) |
+| telegram-alerts | 45 2 * * * (node-local) | local/telegram-digest:v59, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only; silent when nothing changed) |
 | llm-narrative | 40 7 * * * (Asia/Kolkata) | local/marketdata-light:v5 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
 | news-embed | 0 1 * * * | local/marketdata-light:v5 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
 | ml1-anomalies | 0 14 * * * | local/marketdata-data:v22 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |

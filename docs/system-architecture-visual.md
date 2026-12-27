@@ -91,7 +91,7 @@ flowchart TB
 | Node | Role | Runs |
 |------|------|------|
 | minipc (k3s-cp) | Control plane (N100, 16 GB, amd64) | k3s server, Grafana (17 dashboards), `loki` (`3.1.0`, `llm` ns), `openbb-api` (`:6900`), `kube-state-metrics` (`llm` ns), 9 OpenBB jobs (`openbb:v3`), host Kronos ONNX (`:8081`), `k3s-watchdog.sh` |
-| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v58`), `telegram-digest`, `telegram-alerts`, `marketview` (`v19`, tailnet-exposed), floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
+| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v59`), `telegram-digest`, `telegram-alerts`, `marketview` (`v19`, tailnet-exposed), floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
 | pi2 | Worker — CPU ingestion | Floating ingestion (`data:v22` / `light:v5` / `rust:v3`), `llm-redis` |
 | pi3 | Worker — backup + alerting + ingestion | `pg-backup`, `alertmanager`, floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
 | TX2 | GPU/tainted + DB host | TimescaleDB (`pg_stat_statements`), `sentiment-scorer`, `headline-ner`, `llm-gateway` (`llm` ns), `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`, `llm` ns), `arm64` image builds |
@@ -375,7 +375,7 @@ flowchart LR
 | `local/marketdata-ml:v3` | TX2 | sentiment-scorer (GPU taint path) |
 | `local/litellm-database:1.106.0` | TX2 | llm-gateway Deployment |
 | `local/marketview:v19` | pi1 | marketview web app (tailnet-exposed; `/ideas` + Kronos overlay) |
-| `local/telegram-digest:v58` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`openbb-api`-backed `/openbb` + live-bar `/kronos`) |
+| `local/telegram-digest:v59` | pi1 | telegram-bot, telegram-digest, telegram-alerts (`openbb-api`-backed `/openbb` + live-bar `/kronos`) |
 | `timescale/timescaledb:2.30.1-pg16` | TX2 + pi3 | TimescaleDB StatefulSet (TX2), `pg-backup` (pi3) |
 | `grafana/grafana:12.2.0` | minipc | Grafana (17 provisioned dashboards) |
 | `prom/prometheus:v2.53.0` | TX2 (`llm` ns) | `llm-prometheus` (persistent `/mnt/tx2-ssd/prometheus-data`) |

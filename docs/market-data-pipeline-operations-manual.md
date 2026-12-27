@@ -1,6 +1,6 @@
 # Market Data Pipeline — Operations Manual & System Reference
 
-> **Reconciled with `manifests/` 2026-12-26** (46 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; 17 data jobs live on `local/marketdata-data:v22` including weekly `classifier-loop`; 5 heavy pure-DB Pi jobs unified into Rust image `local/marketdata-rust:v3` per ADR 0034 with `job_runs.peak_rss_mb` + `node_name` telemetry, schema 34, and Grafana **Pipeline Performance** dashboard + `job-runtime-regression` alert; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v58` + `marketview:v19` on `pi1`; `loki` + `fluent-bit` + `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
+> **Reconciled with `manifests/` 2026-12-27** (46 CronJobs checked by `ops-tools/workloads.py --check`, 0 suspended; 17 data jobs live on `local/marketdata-data:v22` including weekly `classifier-loop`; 5 heavy pure-DB Pi jobs unified into Rust image `local/marketdata-rust:v3` per ADR 0034 with `job_runs.peak_rss_mb` + `node_name` telemetry, schema 34, and Grafana **Pipeline Performance** dashboard + `job-runtime-regression` alert; all 11 light jobs live on `local/marketdata-light:v5`; 9 OpenBB jobs + `openbb-api` live on `minipc` via `local/marketdata-openbb:v3`; `telegram-digest:v59` + `marketview:v19` on `pi1`; `loki` + `fluent-bit` + `kube-state-metrics` + ADR 0033 Prometheus/Alertmanager rules live; `fetch-data` deleted and 12-24 incident closed except owner F7 `velero/minio` — see `incident-2026-12-24-fetch-data-memory-cascade.md`).
 > **Last live cluster check: 2026-12-26** — 5 k3s nodes Ready (1 control plane `minipc` + 4 workers `pi1`/`pi2`/`pi3`/`tx2`; Pi kubelet memory protection F6 active on `pi1`/`pi2`/`pi3`). Orins run voice-services standalone (no k3s). 46 CronJobs in cluster (all 46 active, 0 suspended), TimescaleDB/Grafana/`openbb-api`/Telegram-bot/marketview/`llm-gateway`/`llm-prometheus`/`alertmanager`/`kube-state-metrics`/`loki` all Running, `pipeline_heartbeat` v7 live (`headline_embeddings` 99.7% on `@cf/baai/bge-m3` 1024-dim, schema 30 `vector(1024)`; schema 33 `stock_valuations.lbo` live), all 5 Rust pure-DB Pi jobs canary-verified on `pi2` (~42 s combined vs ~15.7 min Python avg; ADR 0034), `marketdata-data:v22` live on `pi1`/`pi2`/`pi3` (17 data jobs; full data/calculation audit passed with `max_rel_err = 0.00e+00` on independent recompute after cleaning 3 orphan 2026-11-08 pre-split NSE bars), fresh DB dump `marketdata-2026-12-26.dump` and `k3s-cp-backup-2026-12-25.tar.gz` verified. The TX2 fixed-config checks were not re-run.
 > **Recovery performed 2026-11-08:** restored `marketdata-data:v1` and `marketdata-light:v1` to pi1/pi3 containerd stores
 > after all fetchers failed with `ErrImageNeverPull` and `pipeline_heartbeat` froze at 2026-11-04; forced backfill of every
@@ -371,8 +371,8 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 | rbi-fetcher | 0 7 * * * | local/marketdata-light:v5 | interest_rates (7 IN_* policy rates) + bond_yields (5 G-Sec tenors + 3 T-bills) + pipeline_heartbeat self-row 'rbi' |
 | headline-ner | 45 0 * * * | local/marketdata-light:v5 (TX2 only) | headline_entities + headline_events (gazetteer extraction over raw_headlines, ADR 0010) |
 | fdi-watch | 0 9 1 * * | local/marketdata-light:v5 | logs only (manual INSERT follows) |
-| telegram-digest | 0 8 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/telegram-digest:v58 (pinned pi1) | Telegram digest (read-only; no DB write) |
-| telegram-alerts | 45 2 * * * (node-local, after the screener chain) | local/telegram-digest:v58, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only): screener top-20 entries/exits, watchlist moves/crossings/news events; silent when nothing changed (added 2026-10-10) |
+| telegram-digest | 0 8 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/telegram-digest:v59 (pinned pi1) | Telegram digest (read-only; no DB write) |
+| telegram-alerts | 45 2 * * * (node-local, after the screener chain) | local/telegram-digest:v59, `args: alerts.py` (pinned pi1) | Telegram change alerts (read-only): screener top-20 entries/exits, watchlist moves/crossings/news events; silent when nothing changed (added 2026-10-10) |
 | llm-narrative | 40 7 * * * — **timeZone: Asia/Kolkata** (ADR 0009) | local/marketdata-light:v5 | llm_narratives — ML-7a AI market note via the shared llm-gateway (ADR 0022); digest shows it only if every number checks out |
 | news-embed | 0 1 * * * | local/marketdata-light:v5 | headline_embeddings — ML-2: embeds new headlines via the gateway `embed` capability, groups near-duplicates into stories (ADR 0024) |
 | ml1-anomalies | 0 14 * * * | local/marketdata-data:v22 | data_anomalies — ML-1: return/volume spikes, zero-volume bars, duplicate-key/OHLC sanity, feed row-count + freshness drops |
@@ -389,7 +389,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
 - Deployment `kube-state-metrics` (1×, **minipc**, namespace `llm`): cluster/pod/PVC metrics for ADR 0033 Prometheus alerts (`manifests/monitoring/kube-state-metrics.yaml`).
 - Deployment `llm-gateway` (1×, **TX2**, namespace `llm`): the shared LLM gateway (~650 MiB, own `litellm` DB on the
   same TimescaleDB) — ADR 0022; every LLM/embedding call in the pipeline goes through it (never a scoring input).
-- Deployment `telegram-bot` (1×, **pi1**): `local/telegram-digest:v58` (two-way listener, `/openbb` via `openbb-api`, `/kronos [symbol]` on live 128-day bars).
+- Deployment `telegram-bot` (1×, **pi1**): `local/telegram-digest:v59` (two-way listener, `/openbb` via `openbb-api`, `/kronos [symbol]` on live 128-day bars).
 - Deployment `marketview` (1×, **pi1**): the web app — ADR 0027; code lives in the sibling repo `../marketview`,
   image `local/marketview:v19` (built on TX2 per §6, imported on pi1 only; tailnet-exposed on `pi1`; includes `/ideas` + Kronos prediction overlay).
 - Deployment `llm-prometheus` (1×, **TX2**, namespace `llm`, `Recreate` strategy): `prom/prometheus:v2.53.0`, persistent `/mnt/tx2-ssd/prometheus-data` (15d/2GB retention, 9/9 targets up, 14/14 rules ok).
@@ -411,7 +411,7 @@ Applied with `kubectl apply` after a `kubectl diff` review; it did not change `s
   alerting-provisioning error and the section is all-or-nothing per file —
   a bad alerting.yaml crash-loops the pod (finds F29–F32).
 - Telegram two-way listener (2026-10-09, Tier 2): Deployment `telegram-bot`
-  (1×, pi1), `local/telegram-digest:v58` (stock/watchlist/screener/world/`/openbb`/`/kronos` commands, telegram-bot doc §1a) with `args: bot.py` — the ONLY
+  (1×, pi1), `local/telegram-digest:v59` (stock/watchlist/screener/world/`/openbb`/`/kronos` commands, telegram-bot doc §1a) with `args: bot.py` — the ONLY
   getUpdates consumer (Telegram 409s a second poller; the digest CronJob and
   Grafana only sendMessage). Multi-user (ADR 0012, v8): answers the owner + `bot_users`
   members, each with their own watchlist/digest/alerts; logs+ignores everyone else (owner gets one access notice per
@@ -712,7 +712,7 @@ regenerated); data v9/v10, telegram v43/v44 and ml v1 stay as rollbacks. The voi
 orin1 and exist only in its docker + containerd stores — they are not in this archive (rebuild from
 `manifests/voice/*/` with the pinned `requirements.txt`).
 
-**Live set 2026-12-26 (ADR 0034 unified Rust image + `data:v22`):** `marketdata-data:v22` (`276 MB`, 17 data jobs, 30/30 md5 OK; `v21` kept as rollback), `marketdata-light:v5` (11 light jobs), `marketdata-ml:v3` (`sentiment-scorer`), `telegram-digest:v58`, `marketview:v19`, plus the single unified ARM64 Rust image in `/mnt/tx2-ssd/image-tarballs/` (`SHA256SUMS.all` current):
+**Live set 2026-12-27 (ADR 0034 unified Rust image + `data:v22`):** `marketdata-data:v22` (`276 MB`, 17 data jobs, 30/30 md5 OK; `v21` kept as rollback), `marketdata-light:v5` (11 light jobs), `marketdata-ml:v3` (`sentiment-scorer`), `telegram-digest:v59`, `marketview:v19`, plus the single unified ARM64 Rust image in `/mnt/tx2-ssd/image-tarballs/` (`SHA256SUMS.all` current):
 - `marketdata-rust-v3.tar.gz` (30 MB, 101.8 MiB unpacked — all 5 binaries: `ta-compute`, `stock-metrics`, `ml3-volatility`, `stock-screener`, `prediction-tracker`, with `job_runs.peak_rss_mb` + `node_name` telemetry)
 
 ### 6.1 Rust ARM64 image rebuild cycle (`rust/*`, ADR 0034)

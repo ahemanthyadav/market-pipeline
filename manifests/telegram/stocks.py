@@ -1074,16 +1074,20 @@ def valuation_text(q, arg):
              f"{esc(symbol)} · {esc(sector or 'n/a')} · {esc(universe)}",
              "No valuation rows in the last 4 days."])
     row = fv[0]
-    (ts, close, graham, peer_multiple, fcf_yield, dcf, ddm, epv,
-     residual_income, peg_lynch, damodaran_fcff, graham_growth,
-     fair_value, upside_pct, methods, discount_rate, growth_used,
-     valuation_iqr, valuation_mad, valuation_min, valuation_max,
-     valuation_dispersion_pct, methods_above_close) = row[:23]
     if schema25:
+        (ts, close, graham, peer_multiple, fcf_yield, dcf, ddm, epv,
+         residual_income, peg_lynch, damodaran_fcff, graham_growth,
+         fair_value, upside_pct, methods, discount_rate, growth_used,
+         valuation_iqr, valuation_mad, valuation_min, valuation_max,
+         valuation_dispersion_pct, methods_above_close) = row[:23]
         (ev_ebitda_peer, owner_earnings, easton_mpeg, intangible_ri,
          total_payout_ddm, lbo, practitioner_fair_value, practitioner_methods,
          academic_fair_value, academic_methods, all_fair_value, all_methods) = row[23:]
     else:
+        (ts, close, graham, peer_multiple, fcf_yield, dcf, ddm, epv,
+         residual_income, peg_lynch, damodaran_fcff, graham_growth,
+         fair_value, upside_pct, methods, discount_rate, growth_used,
+         methods_above_close) = row[:18]
         ev_ebitda_peer = owner_earnings = easton_mpeg = intangible_ri = None
         total_payout_ddm = lbo = None
         practitioner_fair_value = practitioner_methods = None
