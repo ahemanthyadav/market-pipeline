@@ -1200,7 +1200,8 @@ data:
     GRANT SELECT ON v_latest_calibration TO grafana_ro;
     GRANT SELECT ON v_latest_calibration TO telegram_app;
 
-    CREATE OR REPLACE VIEW v_valuations_recent AS
+    DROP VIEW IF EXISTS v_valuations_recent CASCADE;
+    CREATE VIEW v_valuations_recent AS
       SELECT symbol, universe, ts, close, graham, peer_multiple, fcf_yield,
              dcf, ddm, epv, residual_income, peg_lynch, damodaran_fcff,
              graham_growth, fair_value, upside_pct, methods, discount_rate,
