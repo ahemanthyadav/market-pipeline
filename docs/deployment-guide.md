@@ -127,6 +127,32 @@ misbehaving CronJob mid-investigation: `kubectl -n market-data patch cronjob
 <name> -p '{"spec":{"suspend":true}}'` — and remember to unsuspend (§7 checks
 for leftovers).
 
+### v59-specific rollback (`/valuation` fix, 2026-12-27)
+
+If `/valuation` regresses on `v59`:
+
+1. **Revert image tag** — change `local/telegram-digest:v59` → `local/telegram-digest:v58`
+   in `manifests/telegram/cronjob.yaml` (×2) and `manifests/telegram/deployment.yaml`.
+2. **Revert schema DDL** — if `lbo` column needs removing, re-run the Schema 25
+   job after restoring the `CREATE OR REPLACE VIEW` form (before the `DROP VIEW CASCADE`
+   edit). `v58` does not reference `lbo`, so the view can stay as-is; the column is
+   harmless extra storage.
+3. **Apply** — `kubectl -n market-data apply -f manifests/telegram/cronjob.yaml
+   manifests/telegram/deployment.yaml`
+4. **Verify live spec** —
+   `kubectl -n market-data get cronjob telegram-digest -o
+   jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}'`
+   must print `local/telegram-digest:v58`.
+5. **Verify pod** — `kubectl -n market-data rollout status deploy/telegram-bot` and
+   `kubectl -n market-data logs -l app=telegram-bot` — expect `listening as @Marketfredbot`
+   with no `UndefinedColumn` / `not enough values to unpack`.
+6. **Suspend misbehaving CronJob** (mid-investigation only) —
+   `kubectl -n market-data patch cronjob telegram-digest -p
+   '{"spec":{"suspend":true}}'` — and **unsuspend** after fix (§7 checks for leftovers).
+
+Rollback does **not** require rebuilding v58 — it is already imported on pi1 and
+archived on TX2 (`telegram-digest-v58.tar.gz` in `SHA256SUMS.all`).
+
 ## 6. Record + push (every deploy)
 
 1. Docs in the same session: image-tag tables (ops manual §3, architecture),
