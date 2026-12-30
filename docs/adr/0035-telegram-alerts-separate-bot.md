@@ -58,11 +58,10 @@ credentials. The clean end state is **two**:
    Vostro watcher (`ops-tools/install-remote-nodewatch.sh`, AR-12 pending)
    would copy the same `telegram-alerts` credentials when deployed.
 5. **Alertmanager** (`manifests/monitoring/alertmanager-config.yaml`,
-   `ops-tools/apply-alertmanager.sh`) currently reads from Secret
-   `llm/llm-gateway-alerts`. Its bot-token file mount is set up by an
-   Alertmanager Deployment **not present in this repo**, so it is flagged as
-   a follow-up: move it to `telegram-alerts` once the mount can be changed
-   alongside, or keep it separate if LLM-gateway coupling is intentional.
+   `ops-tools/apply-alertmanager.sh`) — migrated to `telegram-alerts`
+   (Secret `llm/telegram-alerts`, mounted in the alertmanager Deployment on
+   pi3 at `/etc/alertmanager/secrets/telegram-alerts/`). `llm-gateway-alerts`
+   is no longer used for Telegram bot tokens by alertmanager.
 6. Code (`digest.py`, `alerts.py`, `bot.py`, `users.py`, `nodewatch.sh`) is
    unchanged: the env/var names are identical; only the Secret they are
    sourced from differs for alert channels.
@@ -79,10 +78,14 @@ credentials. The clean end state is **two**:
   preferred.
 - **Not private from the operator:** the DB superuser can still read every
   watchlist; unchanged and out of scope here.
-- **Rollout order:** create `telegram-alerts` first → apply the Grafana
-  provisioning change via `ops-tools/apply-grafana-provisioning.sh
-  --dry-run` then apply → validate a Grafana rule fires to the new bot →
-  update pi0's `/etc/nodewatch.secrets` + test `nodewatch.sh --dry-run` →
-  leave the listener running throughout (no restart needed).
+- **Rollout order:** create `telegram-alerts` in `market-data` (for Grafana +
+  nodewatch) and in `llm` (for alertmanager) → apply Grafana provisioning via
+  `ops-tools/apply-grafana-provisioning.sh --dry-run` then apply → restart
+  Grafana → validate a Grafana rule fires to the new bot → apply alertmanager
+  configmap via `ops-tools/apply-alertmanager.sh --dry-run` then apply →
+  validate alertmanager reload has no error → update pi0's
+  `/etc/nodewatch.secrets` + test `nodewatch.sh --dry-run` → re-enable the
+  `*/5` cron once a delivery test succeeds. Leave the listener running
+  throughout (no restart needed).
 - **House checks before any push:** `python3 ops-tools/workloads.py --check`,
   `bash tests/run-all.sh`, conventional commit, `core.hooksPath .githooks`.

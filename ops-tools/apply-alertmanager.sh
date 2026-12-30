@@ -1,6 +1,6 @@
 #!/bin/bash
 # apply-alertmanager.sh — apply manifests/monitoring/alertmanager-config.yaml with
-# the Telegram chat id rendered from the live Secret `llm/llm-gateway-alerts`.
+# the Telegram chat id rendered from the live Secret `llm/telegram-alerts`.
 # Never writes the chat id to disk.
 #
 # Usage:
@@ -11,9 +11,9 @@ cd "$(dirname "$0")/.."
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/pi-cluster.yaml}"
 MANIFEST=manifests/monitoring/alertmanager-config.yaml
 
-CHAT_ID="$(kubectl -n llm get secret llm-gateway-alerts -o jsonpath='{.data.chat-id}' | base64 -d)"
+CHAT_ID="$(kubectl -n llm get secret telegram-alerts -o jsonpath='{.data.chat-id}' | base64 -d)"
 if ! [[ "$CHAT_ID" =~ ^-?[0-9]+$ ]]; then
-  echo "chat-id in Secret llm/llm-gateway-alerts missing or not numeric — refusing to apply" >&2
+  echo "chat-id in Secret llm/telegram-alerts missing or not numeric — refusing to apply" >&2
   exit 1
 fi
 

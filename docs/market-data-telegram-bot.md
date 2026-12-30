@@ -287,13 +287,15 @@ pod (digest pods pick it up per-run automatically). Remember: the chat-id
 literal in `provisioning.yaml` is unaffected by token rotation.
 
 **Alert channels are on a separate Secret** (`telegram-alerts`, ADR 0035) that
-backs Grafana's contact point, pi0's `nodewatch.sh`, and (pending its
-deployment mount) Alertmanager. Rotate it independently: BotFather `/revoke`
-for the alerts bot → `kubectl -n market-data delete secret telegram-alerts`
-→ recreate with `--from-literal` → `bash ops-tools/apply-grafana-provisioning.sh`
+backs Grafana's contact point, pi0's `nodewatch.sh`, and Alertmanager cluster
+alerts. Rotate it independently: BotFather `/revoke` for the alerts bot →
+`kubectl -n market-data delete secret telegram-alerts` (Grafana + nodewatch)
+and `kubectl -n llm delete secret telegram-alerts` (Alertmanager) → recreate
+both with `--from-literal` → `bash ops-tools/apply-grafana-provisioning.sh`
 → **wait ~60 s** before deleting the Grafana pod (F32: a pod recreated too fast
 can mount the previous ConfigMap revision and crash-loop on the old error) →
-update `/etc/nodewatch.secrets` on pi0 with the new token/chat-id and run
+`bash ops-tools/apply-alertmanager.sh` (restarts alertmanager) → update
+`/etc/nodewatch.secrets` on pi0 with the new token/chat-id and run
 `bash ops-tools/nodewatch.sh --dry-run` (re-enable the `*/5` cron once a
 delivery test succeeds). Never write a password on a command line; never
 echo/cat a secret.

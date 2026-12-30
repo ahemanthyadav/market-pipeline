@@ -1,5 +1,5 @@
-# Alertmanager ConfigMap template (namespace `llm`, ADR 0033).
-# Placeholder __TELEGRAM_CHAT_ID__ is rendered from live Secret `llm/llm-gateway-alerts`
+# Alertmanager ConfigMap template (namespace `llm`, ADR 0033 + ADR 0035).
+# Placeholder __TELEGRAM_CHAT_ID__ is rendered from live Secret `llm/telegram-alerts`
 # by ops-tools/apply-alertmanager.sh so no personal chat ID lives in git.
 # Never `kubectl apply -f` this file directly.
 apiVersion: v1
@@ -33,7 +33,7 @@ data:
     receivers:
       - name: llm-gateway
         telegram_configs:
-          - bot_token_file: /etc/alertmanager/secrets/llm-gateway-alerts/bot-token
+          - bot_token_file: /etc/alertmanager/secrets/telegram-alerts/bot-token
             chat_id: __TELEGRAM_CHAT_ID__
             parse_mode: HTML
             message: |-
@@ -43,8 +43,8 @@ data:
               {{- end }}
       - name: marketdata
         telegram_configs:
-          # Uses llm-gateway-alerts valid bot token (model-watch-alerts/bot-token holds a bot username, not a token, causing HTTP 404).
-          - bot_token_file: /etc/alertmanager/secrets/llm-gateway-alerts/bot-token
+          # Uses telegram-alerts valid bot token (model-watch-alerts/bot-token holds a bot username, not a token, causing HTTP 404).
+          - bot_token_file: /etc/alertmanager/secrets/telegram-alerts/bot-token
             chat_id: __TELEGRAM_CHAT_ID__
             parse_mode: HTML
             message: |-
@@ -54,8 +54,8 @@ data:
               {{- end }}
       - name: voice-services
         telegram_configs:
-          # Uses llm-gateway-alerts Telegram bot token (voice-api-token is the STT/TTS bearer token, not a Telegram bot token).
-          - bot_token_file: /etc/alertmanager/secrets/llm-gateway-alerts/bot-token
+          # Uses telegram-alerts Telegram bot token (voice-api-token is the STT/TTS bearer token, not a Telegram bot token).
+          - bot_token_file: /etc/alertmanager/secrets/telegram-alerts/bot-token
             chat_id: __TELEGRAM_CHAT_ID__
             parse_mode: HTML
             message: |-
