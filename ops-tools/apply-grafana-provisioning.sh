@@ -4,7 +4,7 @@
 #
 # The tracked manifest carries the placeholder __TELEGRAM_CHAT_ID__ so no personal
 # id lives in git (finds F29: Grafana needs the id as a literal in the file).
-# This script reads it from Secret `telegram-bot` (key chat-id) and pipes the
+# This script reads it from Secret `telegram-alerts` (key chat-id) and pipes the
 # rendered manifest straight to kubectl — the id is never written to disk.
 #
 # Usage (after the cluster-mutation pre-flight; then wait ~60 s before deleting
@@ -16,9 +16,9 @@ cd "$(dirname "$0")/.."
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/pi-cluster.yaml}"
 MANIFEST=manifests/grafana/provisioning.yaml
 
-CHAT_ID="$(kubectl -n market-data get secret telegram-bot -o jsonpath='{.data.chat-id}' | base64 -d)"
+CHAT_ID="$(kubectl -n market-data get secret telegram-alerts -o jsonpath='{.data.chat-id}' | base64 -d)"
 if ! [[ "$CHAT_ID" =~ ^-?[0-9]+$ ]]; then
-  echo "chat-id in Secret telegram-bot missing or not numeric — refusing to apply" >&2
+  echo "chat-id in Secret telegram-alerts missing or not numeric — refusing to apply" >&2
   exit 1
 fi
 

@@ -49,7 +49,8 @@ the workspace `hardware/ROADMAP.md` + `hardware/CONTROL-PLANE-MIGRATION.md`.
   - `/usr/local/bin/node-stats-log.sh` → `/var/log/node-stats/stats.csv` (ADR 0011). Fixed 2026-10-11 — the crontab was empty.
   - `/usr/local/bin/nodewatch.sh` → pings the cluster hosts (pi0..pi3, tx2, k3s-cp) + TCP-probes the k3s API at
     `k3s-cp:6443`, Telegram message only on state change with exponential backoff (ADR 0033). Deployed 2026-10-11; updated 2026-11-16 to
-    probe k3s-cp after the control-plane move; uses its own dedicated bot; secrets in `/etc/nodewatch.secrets` (mode 600).
+    probe k3s-cp after the control-plane move; sends alerts via the `telegram-alerts`
+    bot; secrets in `/etc/nodewatch.secrets` (mode 600).
     It is the only alert path that does not live inside the cluster it watches (remote Vostro watcher mode `--remote` available per AR-12).
     `orin1`/`orin2` are standalone (removed from k3s 2026-12-14) and verified **UP** 2026-12-26 (~9–13 d uptime). Tracker §1.
 - **Not responsible for:** anything in k3s. It does not run an agent.

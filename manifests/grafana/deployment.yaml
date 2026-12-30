@@ -76,16 +76,18 @@ spec:
                 secretKeyRef:
                   name: grafana-db-ro
                   key: password
-            # Telegram contact point (ADR 0009) — same Secret the digest uses.
+            # Telegram contact point (ADR 0009 + ADR 0035) — separate Secret
+            # telegram-alerts, so a token rotation/death no longer takes down
+            # both the bot and the alert channel.
             - name: TELEGRAM_BOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: telegram-bot
+                  name: telegram-alerts
                   key: bot-token
             - name: TELEGRAM_CHAT_ID
               valueFrom:
                 secretKeyRef:
-                  name: telegram-bot
+                  name: telegram-alerts
                   key: chat-id
           volumeMounts:
             - name: provisioning

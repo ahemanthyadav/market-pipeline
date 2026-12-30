@@ -1441,7 +1441,7 @@ old/new rows never compare — re-embed a day with the job if search looks thin.
   file makes the script record a state change as handled without sending it, so enable cron only after the secrets file
   exists and a delivery test succeeds; `TELEGRAM_CHAT_ID` must be numeric. Install on pi0 (outside
   k3s): copy the script, create `/etc/nodewatch.hosts` (PI0_IP…TX2_IP, K3S_CP_IP, ORIN1_IP, ORIN2_IP — every key required; orin1/orin2 added 2026-11-19) and `/etc/nodewatch.secrets` (mode 600:
-  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID), cron `*/5 * * * *`. Dry-run anywhere: `bash ops-tools/nodewatch.sh --dry-run`.
+  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID — now the `telegram-alerts` bot, ADR 0035), cron `*/5 * * * *`. Dry-run anywhere: `bash ops-tools/nodewatch.sh --dry-run`.
 - **Never without care:** TX2 k3s upgrade past v1.35 (cgroup v1 ceiling →
   control plane capped ~v1.38); TX2 apt upgrades (wrappers, §9); JetPack 5
   reflash (would fix cgroup/nftables properly — recovery-mode, full revalidation).

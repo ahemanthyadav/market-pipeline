@@ -93,9 +93,9 @@ capital_flows / news_sentiment (read-only)     │ sendMessage only
 | Image (one, two entrypoints) | `manifests/telegram/Dockerfile` | `local/telegram-digest:v2`, python:3.12-slim + psycopg/requests (versions in `requirements.lock`); CronJob uses CMD (digest.py), listener sets `args: [python, bot.py]` |
 | Digest schedule | `manifests/telegram/cronjob.yaml` | `0 8 * * *`, **the only explicit-`timeZone` job** (Asia/Kolkata), pinned **pi1** (one-node import burden, roadmap §5) |
 | Listener Deployment | `manifests/telegram/deployment.yaml` | 1×, pinned pi1, ~32 MiB; restarts on exit; command menu registered via `setMyCommands` |
-| Alert contact point + rules | `manifests/grafana/provisioning.yaml` (`alerting.yaml` key) | Telegram contact point, policy tree → `telegram` receiver, 3 rules @ 10m |
-| Grafana env | `manifests/grafana/deployment.yaml` | `$TELEGRAM_*` from Secret — same expansion pattern as `$POSTGRES_PASSWORD` |
-| Secret | applied out-of-band, NOT a manifest | `telegram-bot` (`bot-token`, `chat-id`) — AGENTS.md §7 rule; rotation in §3.5 below |
+| Alert contact point + rules | `manifests/grafana/provisioning.yaml` (`alerting.yaml` key) | Telegram contact point, policy tree → `telegram` receiver, 3 rules @ 10m. Contact point reads Secret `telegram-alerts` (ADR 0035), **not** `telegram-bot`. |
+| Grafana env | `manifests/grafana/deployment.yaml` | `$TELEGRAM_*` sourced from Secret `telegram-alerts` (bot-token, chat-id) — same expansion pattern as `$POSTGRES_PASSWORD`. |
+| Secret | applied out-of-band, NOT a manifest | `telegram-bot` (`bot-token`, `chat-id`) backs the bot + digest + alerts CronJobs (ADR 0009); Grafana's contact point, nodewatch, and other pure-alert channels use a separate Secret `telegram-alerts` (`bot-token`, `chat-id`, ADR 0035) so a token rotation/death can no longer take down both the interactive bot and the alerting channels. AGENTS.md §7 rule; rotation in §3.5 below. |
 
 Digest content (one message, ~900 chars): Nifty/Sensex/S&P/VIX/India-VIX/DXY/
 Gold closes **with day-change %**, USD/INR, 7-day sentiment average, latest
@@ -219,7 +219,7 @@ high on file, and a reading — very low / low / normal / high / very high.
   rendered file (F29), but the repo copy of `grafana/provisioning.yaml` carries the
   placeholder `__TELEGRAM_CHAT_ID__` (no personal id in git, 2026-10-10);
   `ops-tools/apply-grafana-provisioning.sh` renders the real one from Secret
-  `telegram-bot` at apply time. Never `kubectl apply -f` that file directly.
+  `telegram-alerts` at apply time. Never `kubectl apply -f` that file directly.
 - **CGNAT (F10) ⇒ webhooks are impossible.** Any "push" design is dead on
   arrival; everything must be outbound (this is what forces long-polling for
   §4's two-way tier).
@@ -285,6 +285,18 @@ BotFather `/revoke` → `kubectl -n market-data delete secret telegram-bot` →
 recreate with `--from-literal` (out-of-band, never a file) → restart Grafana
 pod (digest pods pick it up per-run automatically). Remember: the chat-id
 literal in `provisioning.yaml` is unaffected by token rotation.
+
+**Alert channels are on a separate Secret** (`telegram-alerts`, ADR 0035) that
+backs Grafana's contact point, pi0's `nodewatch.sh`, and (pending its
+deployment mount) Alertmanager. Rotate it independently: BotFather `/revoke`
+for the alerts bot → `kubectl -n market-data delete secret telegram-alerts`
+→ recreate with `--from-literal` → `bash ops-tools/apply-grafana-provisioning.sh`
+→ **wait ~60 s** before deleting the Grafana pod (F32: a pod recreated too fast
+can mount the previous ConfigMap revision and crash-loop on the old error) →
+update `/etc/nodewatch.secrets` on pi0 with the new token/chat-id and run
+`bash ops-tools/nodewatch.sh --dry-run` (re-enable the `*/5` cron once a
+delivery test succeeds). Never write a password on a command line; never
+echo/cat a secret.
 
 ### 3.6 Operate the two-way listener
 ```bash

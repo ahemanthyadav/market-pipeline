@@ -53,8 +53,8 @@ data:
         allowUiUpdates: true
         options:
           path: /etc/grafana/provisioning/dashboards-files
-  # Alerting (2026-10-09, ADR 0009): Telegram contact point + pipeline rules.
-  # Token/chat ID enter via $TELEGRAM_* env expansion from the telegram-bot
+  # Alerting (2026-10-09, ADR 0009 + ADR 0035): Telegram contact point + pipeline rules.
+  # Token/chat ID enter via $TELEGRAM_* env expansion from the telegram-alerts
   # Secret — same mechanism as $POSTGRES_PASSWORD above; deployment config,
   # never hard-coded logic (roadmap §5). Contact-point env expansion and rule
   # firing BOTH need a live check before trusting them (F1: API-pass != UI-works).
@@ -72,7 +72,7 @@ data:
               # quoted ("cannot unmarshal number ... of type string", 2026-10-09).
               # The repo copy carries a placeholder (no personal id in git); apply
               # with ops-tools/apply-grafana-provisioning.sh, which renders the real
-              # id from the live Secret `telegram-bot` (key chat-id). Never
+              # id from the live Secret `telegram-alerts` (key chat-id). Never
               # `kubectl apply -f` this file directly. The token stays env-expanded.
               chatid: "__TELEGRAM_CHAT_ID__"
               bottoken: "$TELEGRAM_BOT_TOKEN"
