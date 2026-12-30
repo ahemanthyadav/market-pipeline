@@ -64,3 +64,14 @@ jobs:
           PY
       - name: Secret scan (full history)
         run: gitleaks git --redact --no-banner
+
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/marketdata-rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust unit tests (locked)
+        run: cargo test --locked

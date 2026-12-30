@@ -1,6 +1,6 @@
 # Market Data Pipeline — Agent Guide
 
-> **Installing or deploying a new application/service?** First follow the workspace placement rules in `../../PLACEMENT.md`, which lives outside this repo. They say which machine it goes on: pve2 Coolify, the N100's Coolify, or the k3s workers. If the file isn't there, ask the owner.
+> **Installing or deploying a new application/service?** First follow the workspace placement rules in `../../02-PLACEMENT.md`, which lives outside this repo. They say which machine it goes on: pve2 Coolify, the N100's Coolify, or the k3s workers. If the file isn't there, ask the owner.
 
 
 k3s homelab market-data pipeline: 5-node Pi/Jetson k3s cluster (pi1, pi2, pi3, TX2 workers; k3s-cp control plane on the N100, bare metal)

@@ -89,6 +89,12 @@ spec:
         - name: loki
           image: grafana/loki:3.1.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           args: ["-config.file=/etc/loki/loki.yaml"]
           ports:
             - name: http

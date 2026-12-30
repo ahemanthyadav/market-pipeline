@@ -4,7 +4,7 @@
 > cluster, validated, documented". This is the wrapper; the copy-paste depth
 > lives in the ops manual (§6 image cycle, §7 health checklist, §8 recovery)
 > and the skills (`cluster-mutation`, `canary-validate`, `commit-and-changelog`).
-> **Last verified: 2026-12-27** (`local/marketdata-data:v22` + `local/marketdata-rust:v3` + `local/marketdata-light:v5` rolled to `pi1`/`pi2`/`pi3`; `local/marketdata-openbb:v3` amd64 + `openbb-api` + `loki` + `kube-state-metrics` live on `minipc`; `telegram-digest:v59` + `marketview:v19` live on `pi1`; `/valuation` fixed and live).
+> **Last verified: 2026-12-29** (`local/marketdata-data:v24` + `local/marketdata-rust:v3` + `local/marketdata-light:v5` rolled to `pi1`/`pi2`/`pi3`; `local/marketdata-openbb:v3` amd64 + `openbb-api` + `loki` + `kube-state-metrics` live on `minipc`; `telegram-digest:v59` + `marketview:v19` live on `pi1`; `/valuation` fixed and live).
 
 ## 0. What "deploy" means here
 
@@ -165,7 +165,7 @@ archived on TX2 (`telegram-digest-v58.tar.gz` in `SHA256SUMS.all`).
 
 v33 was built, archived and imported on pi1 but never applied; the in-image
 hash check (§3.4) showed its `stocks.py`/`bot.py` predated commit 36e6529 →
-tag burned. v34: bumped 3 manifests + 4 docs, gates green (46 CronJobs
+tag burned. v34: bumped 3 manifests + 4 docs, gates green (47 CronJobs
 consistent, all tests), fresh `tg-build` on TX2, build 8 s warm, all 8 in-image
 hashes = HEAD, tarball #79 archived + SHA256SUMS regenerated, imported on pi1
 only (22 s), pi2 pre-flight 2.48 (< 3, proceeded), applied cronjobs → verified

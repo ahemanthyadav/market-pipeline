@@ -15,6 +15,13 @@
         "command": ["uvx", "mcp-server-motherduck", "--db-path", ":memory:", "--read-write"],
         "timeout": { "startup": 60000 }
       },
+      // Read-only k3s cluster inspection against ~/.kube/pi-cluster.yaml.
+      // Server-side TOML enforces read_only = true and denies v1/Secret.
+      "kubernetes": {
+        "type": "local",
+        "command": ["npx", "-y", "kubernetes-mcp-server@latest", "--config", "{env:HOME}/.config/mcp/k8s-readonly.toml"],
+        "timeout": { "startup": 60000 }
+      },
       // TimescaleDB, read-only (restricted mode). Enable only while a port-forward runs:
       //   kubectl -n market-data port-forward timescaledb-0 5432:5432
       //   export DATABASE_URI=postgresql://postgres:<pw>@localhost:5432/postgres
@@ -90,7 +97,7 @@
     { "action": "shell", "resource": "*secrets.env\"*", "effect": "deny" },
 
     // When the postgres MCP server is enabled, confirm each of its tool calls.
-    { "action": "postgres_*", "resource": "*", "effect": "ask" }
+    { "action": "postgres_*", "resource": "*", "effect": "ask" },
 
     // Telegram MCP tool calls always need confirmation — send_message is the safe path;
     // get_updates conflicts with the live cluster listener (one poller per token).

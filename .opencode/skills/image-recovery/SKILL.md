@@ -1,3 +1,8 @@
+---
+name: image-recovery
+description: Use when fetcher pods fail with ErrImageNeverPull to restore missing local/* container images from TX2 tarballs to k3s worker nodes and verify pipeline_heartbeat recovery.
+---
+
 # Skill: image-recovery
 
 Restore missing `local/*` container images to k3s worker nodes when `imagePullPolicy: Never`

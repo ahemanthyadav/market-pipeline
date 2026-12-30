@@ -305,7 +305,6 @@ KEYWORD_COMMANDS = {
     "index": "index",
     "sp500": "sp500",
     "sp 500": "sp500",
-    "fx": "fx",
     "usdinr": "fx",
     "valuation": "valuation",
     "calibration": "calibration",

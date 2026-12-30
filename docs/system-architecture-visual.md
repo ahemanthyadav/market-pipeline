@@ -28,7 +28,7 @@ flowchart LR
 
     subgraph K8S["k3s cluster · market-data namespace · Tailscale-only perimeter"]
         direction TB
-        JOBS[("46 CronJobs + Deployments<br/>fetchers · scorers · screener · openbb-api · telegram")]
+        JOBS[("47 CronJobs + Deployments<br/>fetchers · scorers · screener · openbb-api · telegram")]
         TSDB[("TimescaleDB 2.30.1-pg16<br/>single instance · TX2 sda4 SSD")]
         GRAF["Grafana 12<br/>minipc · 11 dashboards · alert rules"]
         TGB[("Telegram<br/>digest CronJob + two-way listener<br/>pinned pi1 (v56)")]
@@ -91,9 +91,9 @@ flowchart TB
 | Node | Role | Runs |
 |------|------|------|
 | minipc (k3s-cp) | Control plane (N100, 16 GB, amd64) | k3s server, Grafana (17 dashboards), `loki` (`3.1.0`, `llm` ns), `openbb-api` (`:6900`), `kube-state-metrics` (`llm` ns), 9 OpenBB jobs (`openbb:v3`), host Kronos ONNX (`:8081`), `k3s-watchdog.sh` |
-| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v59`), `telegram-digest`, `telegram-alerts`, `marketview` (`v19`, tailnet-exposed), floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
-| pi2 | Worker — CPU ingestion | Floating ingestion (`data:v22` / `light:v5` / `rust:v3`), `llm-redis` |
-| pi3 | Worker — backup + alerting + ingestion | `pg-backup`, `alertmanager`, floating ingestion (`data:v22` / `light:v5` / `rust:v3`) |
+| pi1 | Worker — Telegram + marketview + ingestion | `telegram-bot` (`v59`), `telegram-digest`, `telegram-alerts`, `marketview` (`v19`, tailnet-exposed), floating ingestion (`data:v24` / `light:v5` / `rust:v3`) |
+| pi2 | Worker — CPU ingestion | Floating ingestion (`data:v24` / `light:v5` / `rust:v3`), `llm-redis` |
+| pi3 | Worker — backup + alerting + ingestion | `pg-backup`, `alertmanager`, floating ingestion (`data:v24` / `light:v5` / `rust:v3`) |
 | TX2 | GPU/tainted + DB host | TimescaleDB (`pg_stat_statements`), `sentiment-scorer`, `headline-ner`, `llm-gateway` (`llm` ns), `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`, `llm` ns), `arm64` image builds |
 | pi0 | DNS + out-of-cluster watcher (outside k8s) | Pi-hole + unbound + `nodewatch.sh` |
 | Admin | Management | kubectl, ops-tools, OpenBB Terminal, `market-analyst`, `amd64` builds |
@@ -369,7 +369,7 @@ flowchart LR
 | Image | Node(s) | Used by |
 |-------|---------|---------|
 | `local/marketdata-light:v5` | TX2 + pi1/pi2/pi3 | headline-ner (TX2), rbi-fetcher, factors-fetcher, news-fetcher, news-embed, llm-narrative, pipeline-health (v7), fiidii-fetcher, ml7b-per-symbol, research-watcher, fdi-watch |
-| `local/marketdata-data:v22` | pi1/pi2/pi3 (+ tarball on TX2) | 17 floating arm64 jobs (stock-prices, nse-fetcher, yfinance-fetcher, rates-fetcher incl. ECB/BoE/BoJ, fx-fetcher, yields-fetcher, intraday-fetcher, universe-refresh, membership-history, earnings-calendar, accuracy-check, fundamentals, nse-fundamentals, stock-report, stock-valuation, ml1-anomalies, classifier-loop) |
+| `local/marketdata-data:v24` | pi1/pi2/pi3 (+ tarball on TX2) | 18 floating arm64 jobs (stock-prices, nse-fetcher, yfinance-fetcher, rates-fetcher incl. ECB/BoE/BoJ, fx-fetcher, yields-fetcher, intraday-fetcher, universe-refresh, membership-history, nifty-membership-india, earnings-calendar, accuracy-check, fundamentals, nse-fundamentals, stock-report, stock-valuation, ml1-anomalies, classifier-loop) |
 | `local/marketdata-rust:v3` | pi1/pi2/pi3 (+ tarball on TX2) | 5 heavy pure-DB Pi jobs (ADR 0034): `ta-compute`, `stock-metrics`, `stock-screener`, `prediction-tracker`, `ml3-volatility` |
 | `local/marketdata-openbb:v3` (`amd64`) | minipc (`~/image-tarballs/`) | 9 pinned OpenBB SDK jobs (`bls`, `cftc`, `deribit`, `finra`, `jodi`, `tmx`, `uscongress`, `usda`, `ustreasury`) + `openbb-api` Deployment (`:6900`) |
 | `local/marketdata-ml:v3` | TX2 | sentiment-scorer (GPU taint path) |
@@ -391,7 +391,7 @@ All images: `imagePullPolicy: Never` → a missing tarball is immediately visibl
 
 | From → To | TimescaleDB | Grafana | Telegram | LLM gateway | External feed | k8s API |
 |-----------|-------------|---------|----------|-------------|---------------|---------|
-| **Fetchers** (46 CronJobs) | WRITE (DELETE+INSERT own rows) | — | — | — | READ (pull) | schedule only |
+| **Fetchers** (47 CronJobs) | WRITE (DELETE+INSERT own rows) | — | — | — | READ (pull) | schedule only |
 | **ta-compute** | READ prices → WRITE indicators | — | — | — | — | — |
 | **sentiment-scorer** | READ headlines → WRITE sentiment | — | — | — | — | TX2-only |
 | **headline-ner** | READ headlines → WRITE entities/events | — | — | — | — | TX2-only |

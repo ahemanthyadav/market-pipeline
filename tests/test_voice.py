@@ -76,16 +76,17 @@ def load(name, rel):
 
 tts = load("tts_server", "tts-service/tts_server.py")
 stt = load("stt_server", "stt-service/stt_server.py")
+stt_wcpp = load("stt_server_whispercpp", "stt-service/stt_server_whispercpp.py")
 
 
 class Auth(unittest.TestCase):
     def test_open_when_no_token_is_configured(self):
-        for mod in (tts, stt):
+        for mod in (tts, stt, stt_wcpp):
             self.assertTrue(mod.authorized(None, token=""))
             self.assertTrue(mod.authorized("Bearer whatever", token=""))
 
     def test_token_required_once_configured(self):
-        for mod in (tts, stt):
+        for mod in (tts, stt, stt_wcpp):
             self.assertTrue(mod.authorized("Bearer s3cret", token="s3cret"))
             self.assertTrue(mod.authorized("bearer s3cret", token="s3cret"))
             for bad in (None, "", "s3cret", "Bearer nope", "Basic s3cret", "Bearer "):
@@ -105,6 +106,8 @@ class Limits(unittest.TestCase):
         self.assertEqual(stt.safe_suffix("a.mp3"), ".mp3")
         for bad in (None, "", "noext", "x.", "x.../../etc", "x.verylongext", "x.o g"):
             self.assertEqual(stt.safe_suffix(bad), ".ogg", bad)
+            self.assertEqual(stt_wcpp.safe_suffix(bad), ".wav", bad)
+        self.assertEqual(stt_wcpp.safe_suffix("voice.OGG"), ".ogg")
         self.assertGreater(stt.MAX_AUDIO_BYTES, 0)
 
 

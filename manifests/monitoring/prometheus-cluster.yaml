@@ -45,6 +45,12 @@ spec:
         - name: prometheus
           image: prom/prometheus:v2.53.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 9090
               name: http

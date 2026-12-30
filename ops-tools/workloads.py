@@ -18,7 +18,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 # Docs that are dated logs: their CronJob *counts* describe the day written and are not
 # re-checked (their schedule/image table rows still are). Added 2026-10-18 when 23 -> 24.
-HISTORY_DOCS = {"pending-tasks.md"}
+HISTORY_DOCS = {"pending-tasks.md", "issues-and-fixes-log.md", "CHANGES-2026-11.md", "CHANGES-2026-12.md"}
 
 
 def load():

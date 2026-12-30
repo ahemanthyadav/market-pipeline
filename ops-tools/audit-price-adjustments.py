@@ -123,7 +123,7 @@ def audit(tol):
 def emit_repair(syms):
     import yfinance as yf
     print("-- generated %s by audit-price-adjustments.py emit-repair — review before running" %
-          dt.datetime.utcnow().strftime("%F %T UTC"))
+          dt.datetime.now(dt.timezone.utc).strftime("%F %T UTC"))
     for sym in syms:
         h = yf.Ticker(sym).history(period="max", auto_adjust=False)
         h = h.dropna(subset=["Close"])

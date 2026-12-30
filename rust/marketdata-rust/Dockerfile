@@ -5,9 +5,9 @@
 #   docker build -t local/marketdata-rust:v3 rust/marketdata-rust
 FROM rust:1-slim AS builder
 WORKDIR /build
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-RUN cargo test --release && cargo build --release
+RUN cargo test --release --locked && cargo build --release --locked
 
 FROM debian:bookworm-slim
 RUN useradd -m -u 1000 app

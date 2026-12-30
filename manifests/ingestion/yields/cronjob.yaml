@@ -26,8 +26,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fetcher
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "yields-fetcher.py"]
               env:
                 - name: NODE_NAME

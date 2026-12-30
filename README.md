@@ -8,8 +8,8 @@ A daily market-data platform for Indian + global markets running on a 5-node k3s
 External Sources (Yahoo Finance, NSE API, FRED, RSS, RBI, SEC EDGAR, OpenBB)
         │
         ▼
-k3s CronJobs (46 CronJobs in manifests, namespace market-data) — Pacific / IST schedules
-  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion (data:v22, light:v5), Rust pure-DB jobs (rust:v3), screener, valuation, ML-1/ML-3
+k3s CronJobs (47 CronJobs in manifests, namespace market-data) — Pacific / IST schedules
+  ├── Pi workers (pi1/pi2/pi3): arm64 ingestion (data:v24, light:v5), Rust pure-DB jobs (rust:v3), screener, valuation, ML-1/ML-3
   ├── TX2 (gpu taint): sentiment-scorer (ml:v3, FinBERT), headline-ner (light:v5)
   └── minipc (amd64, CriticalAddonsOnly toleration): 9 OpenBB SDK fetchers (openbb:v3)
         │
@@ -20,7 +20,7 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain, schema keys through 34, pg_st
         ├──▶ Observability: llm-prometheus (tx2, /mnt/tx2-ssd/prometheus-data), Loki (minipc, 3.1.0), Fluent Bit DaemonSet (5/5), Alertmanager (pi3)
         ├──▶ openbb-api (minipc, :6900, openbb:v3, ClusterIP — backs Telegram /openbb)
         ├──▶ marketview (pi1, v19, tailnet-exposed, FastAPI explorer + Kronos overlay)
-        ├──▶ Telegram Bot (pi1, v58, morning digest + two-way commands + /openbb + /kronos)
+        ├──▶ Telegram Bot (pi1, v59, morning digest + two-way commands + /openbb + /kronos)
         └──▶ pg-backup (daily pg_dump to pi3 SSD, 7-day retention)
 ```
 
@@ -49,7 +49,7 @@ TimescaleDB 2.30.1-pg16 (TX2, sda4 SSD, PV Retain, schema keys through 34, pg_st
 | Node | Hardware | Role |
 |------|----------|------|
 | `minipc` (k3s-cp) | N100, 4c/16GB, amd64 | Control plane (tainted); pinned Grafana (17 dashboards) + `loki` (`grafana/loki:3.1.0`) + `openbb-api` (`:6900`, `openbb:v3`) + `kube-state-metrics` (`llm` ns) + 9 `local/marketdata-openbb:v3` CronJobs; Kronos ONNX (`:8081`); `k3s-watchdog.sh` (`*/2`) |
-| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v58`), `marketview` (`v19`, tailnet-exposed) (pinned); floating ingestion |
+| `pi1` | Pi 3 B, 1 GB, 233 GB SSD | Telegram bot (`v59`), `marketview` (`v19`, tailnet-exposed) (pinned); floating ingestion |
 | `pi2` | Pi 3 B+, 1 GB | CPU ingestion worker |
 | `pi3` | Pi 3 B, 1 GB, USB SSD | `pg-backup`, `alertmanager` (pinned); floating ingestion |
 | `ahytx2-desktop` | Jetson TX2, 7.7 GB | TimescaleDB (`pg_stat_statements`), `llm-prometheus` (`/mnt/tx2-ssd/prometheus-data`), sentiment, NER, LLM gateway, `arm64` image builds |

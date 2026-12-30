@@ -24,7 +24,7 @@ def cronjobs():
 
 class Safeguards(unittest.TestCase):
     def test_found_all(self):
-        self.assertEqual(len(list(cronjobs())), 46)  # … +9 non-duplicate OpenBB providers on minipc 12-25 +1 weekly classifier-loop 12-26
+        self.assertEqual(len(list(cronjobs())), 47)  # … +9 non-duplicate OpenBB providers on minipc 12-25 +1 weekly classifier-loop 12-26 +1 nifty-membership-india 12-27
 
     def test_each_cronjob(self):
         for path, cj in cronjobs():
@@ -78,7 +78,8 @@ class SchemaReapplySafety(unittest.TestCase):
     def setUpClass(cls):
         import re
         cls.re = re
-        cm = yaml.safe_load(open(ROOT / "manifests" / "timescaledb" / "schema-configmap.yaml"))
+        with open(ROOT / "manifests" / "timescaledb" / "schema-configmap.yaml") as f:
+            cm = yaml.safe_load(f)
         cls.keys = dict(sorted(cm["data"].items()))
         cls.job = (ROOT / "manifests" / "timescaledb" / "schema-job.yaml").read_text()
 

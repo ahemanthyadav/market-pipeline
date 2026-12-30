@@ -28,8 +28,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: universe
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "universe_refresh.py"]
               env:
                 - name: NODE_NAME
@@ -74,8 +80,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: prices
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "stock_prices.py"]
               env:
                 - name: NODE_NAME
@@ -122,8 +134,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: fundamentals
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "stock_fundamentals.py"]
               env:
                 - name: NODE_NAME
@@ -285,8 +303,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: report
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "stock_report.py"]
               env:
                 - name: NODE_NAME
@@ -341,8 +365,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: nse-fundamentals
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "nse_fundamentals.py"]
               env:
                 - name: NODE_NAME
@@ -394,8 +424,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: membership
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "membership_history.py"]
               env:
                 - name: NODE_NAME
@@ -445,8 +481,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: valuation
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "valuation.py"]
               env:
                 - name: NODE_NAME
@@ -550,8 +592,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: earnings
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "earnings_calendar.py"]
               env:
                 - name: NODE_NAME
@@ -599,8 +647,14 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: accuracy
-              image: local/marketdata-data:v22
+              image: local/marketdata-data:v24
               imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
               command: ["python", "accuracy_check.py"]
               env:
                 - name: NODE_NAME
@@ -624,6 +678,65 @@ spec:
                       name: fred-api
                       key: api-key
                       optional: true
+              resources:
+                requests: {memory: 128Mi, cpu: 100m}
+                limits: {memory: 512Mi, cpu: 500m}
+---
+# EV-1 India (ADR 0025 Amendment): scrape NSE reconstitution circulars,
+# parse them into point-in-time NIFTY 500 membership intervals, and load
+# into index_membership (source=nse_reconstitution). Semi-annual reconstitution
+# (effective end of March & September); monthly run catches new circulars
+# within a few weeks of publication. Idempotent: scrapes skipped files are
+# skipped, membership write is a full replace of the (NIFTY500,
+# nse_reconstitution) slice with a drift guard (<=25).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nifty-membership-india
+  namespace: market-data
+spec:
+  schedule: "0 8 * * 1"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          containers:
+            - name: nifty-membership-india
+              image: local/marketdata-data:v24
+              imagePullPolicy: Never
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              command: ["sh", "-c", "python -u scrape_nse_circulars.py --out-dir /tmp/nse-circulars && python -u nifty_membership.py --circulars-dir /tmp/nse-circulars/raw --from-snapshots"]
+              env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+                - name: PGHOST
+                  value: timescaledb.market-data.svc.cluster.local
+                - name: PGUSER
+                  value: pipeline_rw
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: pipeline-db-rw
+                      key: password
+                - name: PGDATABASE
+                  value: postgres
               resources:
                 requests: {memory: 128Mi, cpu: 100m}
                 limits: {memory: 512Mi, cpu: 500m}

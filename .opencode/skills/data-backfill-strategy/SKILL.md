@@ -1,3 +1,8 @@
+---
+name: data-backfill-strategy
+description: Use after image recovery, cluster outage, or extended data staleness to force-backfill fetcher CronJobs in rate-limit-aware order without triggering yfinance or NSE per-IP throttling.
+---
+
 # Skill: data-backfill-strategy
 
 Force backfill of all fetcher CronJobs with rate-limit-aware ordering to avoid hitting yfinance/NSE
