@@ -126,8 +126,9 @@ re-deriving: `canary-validate`, `cluster-mutation`, `backfill-resume`,
 - Mark completed work ✅ in `docs/pending-tasks.md` and update the owning doc in
   the same session — the tracker and docs must never disagree.
 - Feed quirks and symbol deaths → manual §4 plus the fetcher script header.
-- Long-shelf-life decisions → ADR in `docs/adr/` (35 ADRs, 0001–0034 with two 0033 entries; index in `docs/adr/README.md`; load-bearing ones:
-  0004 no-registry, 0012 bot, 0013 stock_prices ts, 0022–0024 LLM/embeddings,
+- Long-shelf-life decisions → ADR in `docs/adr/` (37 ADRs, 0001–0036 with two 0033 entries; index in `docs/adr/README.md`; load-bearing ones:
+  0004 no-registry [amended by 0036], 0012 bot, 0013 stock_prices ts, 0022–0024 LLM/embeddings,
   0026 valuation-is-descriptive, 0027 marketview, 0028 scorecard/earnings/regime,
   0029 universes, 0030 Damodaran/Graham-growth, 0031 strategy lab, 0032 DB contract,
-  0033 control-plane stability & alerting, 0034 Rust pure-DB Pi jobs).
+  0033 control-plane stability & alerting, 0034 Rust pure-DB Pi jobs, 0035 separate alert bot,
+  0036 optional GHCR CI/CD with LAN registry escape hatch — see `../CICD_ARCHITECTURE.md`).

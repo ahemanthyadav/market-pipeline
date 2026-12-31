@@ -1,7 +1,7 @@
 # Architecture Decision Records (ADRs)
 
 Long-shelf-life architecture and operational decisions for `marketdata`.
-There are **35 ADRs** (`0001`–`0034`, with two `0033` entries kept under their original filenames to preserve existing cross-references). Add new ADRs starting at `0035` using [`.opencode/skills/adr/SKILL.md`](../../.opencode/skills/adr/SKILL.md).
+There are **37 ADRs** (`0001`–`0036`, with two `0033` entries kept under their original filenames to preserve existing cross-references). Add new ADRs starting at `0037` using [`.opencode/skills/adr/SKILL.md`](../../.opencode/skills/adr/SKILL.md).
 
 Back to the [documentation index](../README.md).
 
@@ -10,7 +10,7 @@ Back to the [documentation index](../README.md).
 | [0001](0001-max-locks-256.md) | 2026-10-04 | accepted | Raise Postgres `max_locks_per_transaction` to 256 |
 | [0002](0002-pdt-schedules-stay.md) | 2026-10-04 | accepted | Keep all CronJob schedules as-is despite the PDT discovery |
 | [0003](0003-per-symbol-backfills.md) | 2026-10-04 | accepted | Max-history backfills fetch per-symbol, not in chunks |
-| [0004](0004-no-registry.md) | 2026-09-30 *(rec. 2026-10-04)* | accepted | No container registry — TX2-native builds distributed as tarballs |
+| [0004](0004-no-registry.md) | 2026-09-30 *(rec. 2026-10-04)* | accepted *(amended by 0036)* | No container registry — TX2-native builds distributed as tarballs |
 | [0005](0005-delete-insert-idempotency.md) | 2026-09-30 *(rec. 2026-10-04)* | accepted | Row-level DELETE+INSERT as the universal idempotent writer pattern |
 | [0006](0006-index-prices-pure-daily.md) | 2026-10-03 *(rec. 2026-10-04)* | accepted | `index_prices` stays pure-daily; intraday lives in `intraday_prices` |
 | [0007](0007-sentiment-cpu-not-gpu.md) | 2026-09-30 *(rec. 2026-10-04)* | accepted | Sentiment scoring runs on CPU (FinBERT), not the TX2 GPU |
@@ -42,3 +42,5 @@ Back to the [documentation index](../README.md).
 | [0033](0033-classification-soundness-and-continuous-calibration.md) | 2026-11-08 | accepted | Classification logical soundness, continuous validation loop, and deterministic-first command routing *(duplicate `0033`)* |
 | [0033](0033-control-plane-stability-and-alerting.md) | 2026-12-23 | accepted | N100 Control Plane Stability & Alerting Improvements *(duplicate `0033`)* |
 | [0034](0034-rust-pure-db-pi-jobs.md) | 2026-12-26 | accepted (deployed) | Rust rewrites for heavy pure-DB Raspberry Pi CronJobs |
+| [0035](0035-telegram-alerts-separate-bot.md) | 2026-12-29 | accepted (proposed) | Telegram alerts on a separate bot/Secret (Grafana + nodewatch + etc.) |
+| [0036](0036-ghcr-cicd-with-lan-registry-escape-hatch.md) | 2026-12-31 | accepted (opt-in) | Optional GHCR CI/CD (Option 1) with LAN Registry Escape Hatch (Option 2) |
